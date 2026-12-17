@@ -22,6 +22,8 @@ interface Live {
   excluded: Act[];
   stopWatch?: () => void;
   busy: boolean;
+  /** Held for a whole decide() call, so two decisions (web + Band) cannot interleave. */
+  deciding: boolean;
 }
 
 @Injectable()
@@ -100,7 +102,7 @@ export class IncidentsService implements OnModuleDestroy {
       attempts: 0,
     };
     await this.store.saveIncident(incident);
-    const l: Live = { sim, excluded: [], busy: false };
+    const l: Live = { sim, excluded: [], busy: false, deciding: false };
     this.live.set(incidentId, l);
     if (bandRoomId) l.stopWatch = this.warRoom.watch(bandRoomId, (m) => void this.onBandMessage(incidentId, m.text, m.sender));
     await this.bus.publish({
@@ -222,8 +224,19 @@ export class IncidentsService implements OnModuleDestroy {
 
   async decide(proposalId: string, body: Omit<ApprovalDecision, "proposalId">): Promise<Incident> {
     const id = proposalId.replace(/-p\d+$/, "");
-    const incident = await this.get(id);
     const l = this.requireLive(id);
+    // Take the lock synchronously, before any await, so a concurrent decision cannot pass the checks too.
+    if (l.deciding) throw new ConflictException("a decision for this incident is already being processed");
+    l.deciding = true;
+    try {
+      return await this.decideLocked(id, proposalId, body, l);
+    } finally {
+      l.deciding = false;
+    }
+  }
+
+  private async decideLocked(id: string, proposalId: string, body: Omit<ApprovalDecision, "proposalId">, l: Live): Promise<Incident> {
+    const incident = await this.get(id); // read after the lock, so status checks see the latest state
     if (incident.status !== "AWAITING_APPROVAL" || !incident.proposal) throw new ConflictException(`incident is ${incident.status}, not awaiting approval`);
     if (incident.proposal.proposalId !== proposalId) throw new ConflictException(`current proposal is ${incident.proposal.proposalId}`);
     if (l.busy) throw new ConflictException("an agent run is already in progress");

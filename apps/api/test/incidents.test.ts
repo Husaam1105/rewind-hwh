@@ -72,6 +72,16 @@ describe("incident lifecycle", () => {
     expect((await store.listEvents(i.incidentId)).some((e) => e.type === "action.executed")).toBe(false);
   });
 
+  it("executes once when two approvals for the same proposal arrive together (web + Band)", async () => {
+    const i = await openAndPropose("s1-deployment-regression");
+    const results = await Promise.allSettled([approve(i), approve(i)]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((r) => r.status === "rejected")).toHaveLength(1);
+    const executed = (await store.listEvents(i.incidentId)).filter((e) => e.type === "action.executed");
+    expect(executed).toHaveLength(1);
+    expect((await service.get(i.incidentId)).status).toBe("RESOLVED");
+  });
+
   it("voids an approval when the system changed after the proposal (judge-injected fault)", async () => {
     const i = await openAndPropose("s1-deployment-regression");
     await service.injectFault(i.incidentId, "judge-redis-latency");
