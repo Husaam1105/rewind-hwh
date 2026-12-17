@@ -18,7 +18,7 @@ Everything runs locally with **no keys**: each external service has a local stan
 | Memory | Done | in-process store with keyword recall | **Hindsight** (`MEMORY_BACKEND=hindsight`): retain / recall / reflect, one document per memory |
 | War room | Done | local timeline in the web app | **Band** room per incident: commander opens it, agents post, engineer approves with `approve <proposal-id>` |
 | Store: incidents, events, audit log, trust ledger | Done | in memory | Firestore (`FIREBASE_*`) |
-| API (`apps/api`, NestJS) | Done, 23 tests incl. full incident lifecycle | | |
+| API (`apps/api`, NestJS) | Done, 28 tests incl. full incident lifecycle and approver auth | open to anyone (dev warning) | **approver keys** (`APPROVER_KEYS`): every change needs a key; the audit log names its owner |
 | Web (`apps/web`, Next.js) | Done: incidents, incident detail (live timeline, memory verdicts with gates and score, signals, approve/reject, judge fault injection, manual fix after escalation), Memory Explorer (add a note, quarantine/restore, reflect), learning chart + gate ablation, simulator | | |
 | Learning-sequence results | Recorded in `experiments/results/` with the policy diagnoser and in-memory recall | | re-run with `DIAGNOSER=llm MEMORY=hindsight` once keys are in |
 
@@ -29,7 +29,7 @@ Everything runs locally with **no keys**: each external service has a local stan
 ```bash
 pnpm install
 pnpm build:packages        # contracts, reliability, simulator -> dist/
-pnpm test                  # 42 tests
+pnpm test                  # 47 tests
 pnpm dev:api               # http://localhost:4000/api/health  (seeds memory on boot)
 pnpm dev:web               # http://localhost:3000
 pnpm run ci                # independence check + build + typecheck + tests
@@ -37,6 +37,8 @@ pnpm sequence              # re-run the learning sequence, write experiments/res
 ```
 
 Copy `.env.example` to `.env` at the repo root and fill in keys when you have them. Every key is optional for local development.
+
+**Before any shared or public demo, set `APPROVER_KEYS`** (one key per person). Reads stay open; every `POST` then needs `Authorization: Bearer <key>`, and the web app asks for the key in the top bar (kept in that browser only). Who approved, fixed or changed a memory is taken from the key, never from the request. Approvals sent in Band are identified by the Band sender.
 
 ## The demo in one minute
 
@@ -77,7 +79,11 @@ docs/               demo script and decisions
 
 | Method | Path | What |
 |---|---|---|
-| GET | `/api/health` | which services are live and which are local fallbacks |
+| GET | `/api/health` | which services are live and which are local fallbacks, and whether auth is on |
+| GET | `/api/auth/whoami` | the approver a key belongs to (send `Authorization: Bearer <key>`) |
+
+Every `POST` needs an approver key when `APPROVER_KEYS` is set.
+
 | POST | `/api/incidents` `{scenarioId}` | open an incident and start the agents |
 | GET | `/api/incidents`, `/api/incidents/:id`, `/:id/events`, `/:id/memories`, `/:id/signals` | read |
 | GET | `/api/incidents/:id/stream` | server-sent events: past events, then live |
@@ -95,6 +101,7 @@ docs/               demo script and decisions
 - [ ] **Hindsight:** put `HINDSIGHT_BASE_URL` and `HINDSIGHT_API_KEY` in `.env`, then `pnpm build:packages && pnpm --filter @rewind/api build && pnpm --filter @rewind/api check:hindsight`. It uses a throwaway bank, checks metadata/tags/document ids on recalled facts, tag filtering, replace-on-re-retain, tag propagation and reflect, then deletes the bank. Save the output to `docs/decisions/hindsight-hour0.md`. If all pass, set `MEMORY_BACKEND=hindsight`, start the API and `POST /api/sim/seed` once.
 - [ ] **Band:** create the commander agent (and optionally investigator, diagnosis, resolution), put their ids and keys plus your own participant id (`BAND_ENGINEER_ID`) in `.env`. Start an incident: a room should appear with you in it; reply `approve <proposal-id>`.
 - [ ] **LLM:** set `LLM_API_KEY` (Groq). Check `/api/health` shows `diagnosis: llm:...`. Then `DIAGNOSER=llm pnpm sequence` for LLM results.
+- [ ] **Approver keys:** generate one key per teammate (see `.env.example`), set `APPROVER_KEYS`, check the top bar shows `approver: <name>` after entering yours.
 - [ ] **Firestore:** set `FIREBASE_*` (or the emulator). Check `/api/health` shows `store: firestore`.
 
 ## Design decisions (please confirm)

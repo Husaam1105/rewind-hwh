@@ -10,6 +10,7 @@ export default function IncidentsPage() {
   const [scenarios, setScenarios] = useState<ScenarioInfo[]>([]);
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [startError, setStartError] = useState<string | null>(null);
   const [starting, setStarting] = useState<string | null>(null);
 
   const refresh = useCallback(() => {
@@ -31,11 +32,12 @@ export default function IncidentsPage() {
 
   async function start(id: string) {
     setStarting(id);
+    setStartError(null);
     try {
       const inc = await post<Incident>("/incidents", { scenarioId: id });
       router.push(`/incidents/${inc.incidentId}`);
     } catch (e) {
-      setError((e as Error).message);
+      setStartError((e as Error).message);
       setStarting(null);
     }
   }
@@ -50,6 +52,7 @@ export default function IncidentsPage() {
         </p>
       </header>
       <ErrorNote error={error} />
+      <ErrorNote error={startError} />
       <Card title="Fire an alert">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {scenarios.map((s) => (

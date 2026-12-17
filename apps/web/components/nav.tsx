@@ -3,6 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { get, type Health } from "../lib/api";
+import { ApproverKey } from "./approver-key";
 
 const LINKS = [
   { href: "/", label: "Incidents" },
@@ -53,6 +54,7 @@ export function Nav() {
               <Chip label="war room" value={h.warRoom === "band" ? "Band" : "local"} live={h.warRoom === "band"} />
               <Chip label="diagnosis" value={h.diagnoser} live={h.diagnoser !== "policy"} />
               <Chip label="store" value={h.store} live={h.store === "firestore"} />
+              <ApproverKey authOn={h.auth === "on"} />
             </>
           )}
         </div>

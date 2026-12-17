@@ -75,7 +75,6 @@ export default function IncidentPage() {
         proposalHash: p!.proposalHash,
         stateVersion: p!.stateVersion,
         reason: decision === "reject" ? rejectReason || "rejected in the web UI" : undefined,
-        decidedBy: "on-call engineer (web)",
       }),
     );
 
@@ -200,7 +199,7 @@ export default function IncidentPage() {
                     const [k, v = ""] = kv.split("=");
                     parameters[k!.trim()] = v.trim() !== "" && !Number.isNaN(Number(v)) ? Number(v) : v.trim();
                   }
-                  void act(() => post(`/incidents/${id}/manual-fix`, { action: fix.action, target: fix.target, parameters, by: "on-call engineer (web)" }));
+                  void act(() => post(`/incidents/${id}/manual-fix`, { action: fix.action, target: fix.target, parameters }));
                 }}
               >
                 <p className="text-xs text-zinc-500">Record the fix you applied. REWIND checks that it worked, then remembers it as a verified outcome.</p>

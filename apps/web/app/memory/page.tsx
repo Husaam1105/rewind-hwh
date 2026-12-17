@@ -175,7 +175,6 @@ export default function MemoryPage() {
                     service: note.service,
                     symptoms: note.symptoms.split(",").map((s) => s.trim().toLowerCase().replace(/[^a-z0-9_]/g, "_")).filter((s) => s.length >= 2),
                     action: { action: note.action, target: note.target, parameters: {} },
-                    author: "judge",
                   });
                   setNote({ ...note, content: "" });
                 });

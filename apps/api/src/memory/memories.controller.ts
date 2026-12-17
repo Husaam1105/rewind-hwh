@@ -3,6 +3,7 @@ import { ActionName, ServiceName } from "@rewind/contracts";
 import { assessMemory } from "@rewind/reliability";
 import { ARCH_REV_4, SCENARIOS, Simulation } from "@rewind/simulator";
 import { z } from "zod";
+import { ApproverName } from "../auth/approver.guard";
 import { STORE, type Store } from "../core/repositories";
 import { parseBody } from "../core/validation";
 import { MemoryService } from "./memory.service";
@@ -18,7 +19,6 @@ const NoteBody = z
       .object({ action: ActionName, target: ServiceName.optional(), parameters: z.record(z.string().max(60), z.union([z.string().max(100), z.number(), z.boolean()])).default({}) })
       .strict()
       .optional(),
-    author: z.string().min(1).max(40).default("judge"),
   })
   .strict();
 
@@ -62,7 +62,7 @@ export class MemoriesController {
 
   /** A judge's or engineer's note. It is stored as an informal note and assessed like any memory. */
   @Post("notes")
-  async note(@Body() body: unknown) {
+  async note(@Body() body: unknown, @ApproverName() approver: string) {
     const b = parseBody(NoteBody, body);
     const svc = ARCH_REV_4.services.find((s) => s.name === b.service);
     const record = await this.memory.addNote({
@@ -74,25 +74,25 @@ export class MemoriesController {
       architectureRevision: ARCH_REV_4.architectureRevision,
       version: svc?.version ?? "unknown",
       configHash: svc?.configHash ?? "unknown",
-      author: b.author,
+      author: approver,
     });
-    await this.store.audit({ at: new Date().toISOString(), actor: b.author, action: "memory.note", target: record.documentId });
+    await this.store.audit({ at: new Date().toISOString(), actor: approver, action: "memory.note", target: record.documentId });
     return record;
   }
 
   @Post(":id/quarantine")
   @HttpCode(200)
-  async quarantine(@Param("id") id: string) {
+  async quarantine(@Param("id") id: string, @ApproverName() approver: string) {
     await this.memory.ledger.setQuarantined(id, true);
-    await this.store.audit({ at: new Date().toISOString(), actor: "approver", action: "memory.quarantine", target: id });
+    await this.store.audit({ at: new Date().toISOString(), actor: approver, action: "memory.quarantine", target: id });
     return { documentId: id, quarantined: true };
   }
 
   @Post(":id/restore")
   @HttpCode(200)
-  async restore(@Param("id") id: string) {
+  async restore(@Param("id") id: string, @ApproverName() approver: string) {
     await this.memory.ledger.setQuarantined(id, false);
-    await this.store.audit({ at: new Date().toISOString(), actor: "approver", action: "memory.restore", target: id });
+    await this.store.audit({ at: new Date().toISOString(), actor: approver, action: "memory.restore", target: id });
     return { documentId: id, quarantined: false };
   }
 }

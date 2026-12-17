@@ -2,6 +2,7 @@ import { Body, Controller, Get, HttpCode, Param, Post, Sse, type MessageEvent } 
 import { concat, from, map, mergeMap, type Observable } from "rxjs";
 import { ActionName, ServiceName } from "@rewind/contracts";
 import { z } from "zod";
+import { ApproverName } from "../auth/approver.guard";
 import { EventBus } from "../core/event-bus";
 import { parseBody } from "../core/validation";
 import { IncidentsService } from "./incidents.service";
@@ -13,7 +14,6 @@ const DecisionBody = z
     proposalHash: z.string().max(80),
     stateVersion: z.number().int().nonnegative(),
     reason: z.string().max(500).optional(),
-    decidedBy: z.string().min(1).max(80).default("on-call engineer"),
   })
   .strict();
 
@@ -22,7 +22,6 @@ const ManualFixBody = z
     action: ActionName,
     target: ServiceName,
     parameters: z.record(z.string().max(60), z.union([z.string().max(100), z.number(), z.boolean()])).default({}),
-    by: z.string().min(1).max(80).default("on-call engineer"),
   })
   .strict();
 
@@ -84,16 +83,16 @@ export class IncidentsController {
 
   @Post("proposals/:id/decision")
   @HttpCode(200)
-  decide(@Param("id") id: string, @Body() body: unknown) {
+  decide(@Param("id") id: string, @Body() body: unknown, @ApproverName() approver: string) {
     const b = parseBody(DecisionBody, body);
-    return this.incidents.decide(id, { ...b, channel: "web" });
+    return this.incidents.decide(id, { ...b, decidedBy: approver, channel: "web" });
   }
 
   @Post("incidents/:id/manual-fix")
   @HttpCode(200)
-  manualFix(@Param("id") id: string, @Body() body: unknown) {
+  manualFix(@Param("id") id: string, @Body() body: unknown, @ApproverName() approver: string) {
     const b = parseBody(ManualFixBody, body);
-    return this.incidents.recordManualFix(id, { action: b.action, target: b.target, parameters: b.parameters }, b.by);
+    return this.incidents.recordManualFix(id, { action: b.action, target: b.target, parameters: b.parameters }, approver);
   }
 
   @Post("incidents/:id/faults/:faultId")

@@ -11,13 +11,31 @@ export class ApiError extends Error {
   }
 }
 
+const KEY_STORAGE = "rewind.approverKey";
+export const AUTH_CHANGED = "rewind-auth-changed";
+
+/** The approver key lives only in this browser (localStorage); it is never built into the app. */
+export function approverKey(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem(KEY_STORAGE);
+}
+
+export function setApproverKey(key: string | null): void {
+  if (key) window.localStorage.setItem(KEY_STORAGE, key);
+  else window.localStorage.removeItem(KEY_STORAGE);
+  window.dispatchEvent(new Event(AUTH_CHANGED));
+}
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${API}/api${path}`, {
       method,
       cache: "no-store",
-      headers: body === undefined ? undefined : { "content-type": "application/json" },
+      headers: {
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+        ...(approverKey() ? { authorization: `Bearer ${approverKey()}` } : {}),
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
@@ -27,6 +45,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   const json = text ? (JSON.parse(text) as unknown) : null;
   if (!res.ok) {
     const m = (json as { message?: string | string[] } | null)?.message;
+    if (res.status === 401) throw new ApiError(401, "Approver key needed: enter your key in the top bar, then try again.");
     throw new ApiError(res.status, Array.isArray(m) ? m.join("; ") : (m ?? res.statusText));
   }
   return json as T;
@@ -41,6 +60,7 @@ export interface Health {
   warRoom: string;
   diagnoser: string;
   store: string;
+  auth: "on" | "off";
 }
 
 export interface ScenarioInfo {
