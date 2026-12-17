@@ -1,83 +1,108 @@
-import type { MemoryAssessment, SystemSnapshot } from "@rewind/contracts";
+"use client";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
+import { Button, Card, ErrorNote, StatusPill, fmtAction, timeOf } from "../components/ui";
+import { get, post, type Incident, type ScenarioInfo } from "../lib/api";
 
-const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
-const SCENARIO = "s1-deployment-regression";
+export default function IncidentsPage() {
+  const router = useRouter();
+  const [scenarios, setScenarios] = useState<ScenarioInfo[]>([]);
+  const [incidents, setIncidents] = useState<Incident[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [starting, setStarting] = useState<string | null>(null);
 
-type Preview = {
-  snapshot: SystemSnapshot;
-  logs: string[];
-  verdicts: (MemoryAssessment & { expected: string })[];
-};
+  const refresh = useCallback(() => {
+    get<Incident[]>("/incidents").then(
+      (list) => {
+        setIncidents([...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+        setError(null);
+      },
+      (e: Error) => setError(e.message),
+    );
+  }, []);
 
-const VERDICT_STYLE: Record<string, string> = {
-  trusted: "border-emerald-500/60 bg-emerald-500/10 text-emerald-300",
-  supporting: "border-sky-500/60 bg-sky-500/10 text-sky-300",
-  context_only: "border-amber-500/60 bg-amber-500/10 text-amber-300",
-  quarantined: "border-rose-500/60 bg-rose-500/10 text-rose-300",
-};
+  useEffect(() => {
+    get<ScenarioInfo[]>("/sim/scenarios").then(setScenarios, (e: Error) => setError(e.message));
+    refresh();
+    const t = setInterval(refresh, 3000);
+    return () => clearInterval(t);
+  }, [refresh]);
 
-async function load(): Promise<Preview | null> {
-  try {
-    const res = await fetch(`${API}/api/sim/scenarios/${SCENARIO}/preview`, { cache: "no-store" });
-    return res.ok ? ((await res.json()) as Preview) : null;
-  } catch {
-    return null;
+  async function start(id: string) {
+    setStarting(id);
+    try {
+      const inc = await post<Incident>("/incidents", { scenarioId: id });
+      router.push(`/incidents/${inc.incidentId}`);
+    } catch (e) {
+      setError((e as Error).message);
+      setStarting(null);
+    }
   }
-}
 
-// Starter page: proves web → API → simulator + reliability wiring. Replace with the incident
-// detail screen (blueprint section 22): timeline, Band activity, signals, verdicts, proposal.
-export default async function Home() {
-  const data = await load();
   return (
-    <main className="mx-auto max-w-5xl p-8">
-      <header className="mb-8">
-        <h1 className="text-3xl font-semibold tracking-tight">REWIND</h1>
-        <p className="text-zinc-400">Hindsight remembers how your systems failed. REWIND decides whether each memory is still safe to act on.</p>
-      </header>
-
-      {!data ? (
-        <p className="rounded border border-zinc-800 p-4 text-zinc-400">
-          API not reachable at {API}. Start it with <code className="text-zinc-200">pnpm dev:api</code>.
+    <div className="space-y-6">
+      <header>
+        <h1 className="text-2xl font-semibold">Incidents</h1>
+        <p className="mt-1 max-w-3xl text-sm text-zinc-400">
+          Fire an alert on the simulated shop. Four agents investigate, recall past incidents from memory, check each memory against the system as it is
+          today, and propose one action for a human to approve.
         </p>
-      ) : (
-        <div className="grid gap-6">
-          <section>
-            <h2 className="mb-2 text-sm uppercase tracking-wide text-zinc-500">
-              Live signals · {data.snapshot.architectureRevision}
-            </h2>
-            <div className="flex flex-wrap gap-2">
-              {data.snapshot.services.map((s) => (
-                <span
-                  key={s.name}
-                  className={`rounded px-2 py-1 text-xs ${s.health === "healthy" ? "bg-zinc-800 text-zinc-300" : "bg-rose-500/20 text-rose-300"}`}
-                >
-                  {s.name} {s.version} · {s.health}
-                </span>
-              ))}
-            </div>
-            <pre className="mt-3 overflow-x-auto rounded bg-zinc-900 p-3 text-xs text-zinc-400">{data.logs.slice(0, 3).join("\n")}</pre>
-          </section>
-
-          <section>
-            <h2 className="mb-2 text-sm uppercase tracking-wide text-zinc-500">Recalled memories and verdicts</h2>
-            <div className="grid gap-3 md:grid-cols-3">
-              {data.verdicts.map((v) => (
-                <article key={v.documentId} className={`rounded border p-4 ${VERDICT_STYLE[v.verdict] ?? ""}`}>
-                  <div className="text-xs opacity-80">{v.documentId}</div>
-                  <div className="mt-1 text-lg font-medium">{v.verdict.replace("_", " ")}</div>
-                  {v.score && <div className="text-xs opacity-80">score {v.score.final}</div>}
-                  <ul className="mt-2 list-disc pl-4 text-xs text-zinc-300">
-                    {(v.reasons.length ? v.reasons : ["all gates passed"]).map((r) => (
-                      <li key={r}>{r}</li>
-                    ))}
-                  </ul>
-                </article>
-              ))}
-            </div>
-          </section>
+      </header>
+      <ErrorNote error={error} />
+      <Card title="Fire an alert">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {scenarios.map((s) => (
+            <button
+              key={s.id}
+              onClick={() => start(s.id)}
+              disabled={starting !== null}
+              className="group rounded-md border border-zinc-800 bg-zinc-950 p-3 text-left transition hover:border-zinc-600 disabled:opacity-50"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <span className="font-medium text-zinc-100">{s.title}</span>
+                <span className="shrink-0 font-mono text-[10px] text-zinc-500">{s.architectureRevision}</span>
+              </div>
+              <p className="mt-1 text-xs text-zinc-500">
+                {s.seedMemories.length} planted memories · {s.services.length} services
+              </p>
+              <span className="mt-2 inline-block text-xs text-emerald-400 opacity-0 transition group-hover:opacity-100">{starting === s.id ? "Opening…" : "Start incident →"}</span>
+            </button>
+          ))}
         </div>
-      )}
-    </main>
+      </Card>
+      <Card title={`Recent incidents (${incidents.length})`}>
+        {incidents.length === 0 ? (
+          <p className="text-sm text-zinc-500">No incidents yet. Fire an alert above.</p>
+        ) : (
+          <table className="w-full text-sm">
+            <thead className="text-left text-xs uppercase tracking-wide text-zinc-500">
+              <tr>
+                <th className="pb-2 font-medium">Incident</th>
+                <th className="pb-2 font-medium">Status</th>
+                <th className="pb-2 font-medium">Proposal</th>
+                <th className="pb-2 font-medium">Opened</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-800">
+              {incidents.map((i) => (
+                <tr key={i.incidentId} className="hover:bg-zinc-900">
+                  <td className="py-2">
+                    <Link href={`/incidents/${i.incidentId}`} className="hover:underline">
+                      <span className="font-mono text-xs text-zinc-500">{i.incidentId}</span> {i.title}
+                    </Link>
+                  </td>
+                  <td className="py-2">
+                    <StatusPill status={i.status} />
+                  </td>
+                  <td className="py-2 font-mono text-xs text-zinc-300">{fmtAction(i.proposal?.action)}</td>
+                  <td className="py-2 text-xs text-zinc-500">{timeOf(i.createdAt)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Card>
+    </div>
   );
 }

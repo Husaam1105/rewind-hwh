@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { connectionExhaustion, deploymentRegression, SCENARIOS, Simulation } from "../src";
+import { connectionExhaustion, deploymentRegression, LEARNING_SEQUENCE, SCENARIOS, Simulation } from "../src";
 
 describe("simulator", () => {
   it("is deterministic: same seed, same signals", () => {
@@ -39,5 +39,18 @@ describe("simulator", () => {
       sim.advance(2);
       expect(sim.verify().recovered, sc.id).toBe(true);
     }
+  });
+
+  it("every learning-sequence incident recovers after its own fix, and actions on removed services fail", () => {
+    expect(LEARNING_SEQUENCE).toHaveLength(12);
+    for (const step of LEARNING_SEQUENCE) {
+      const sim = new Simulation(step.scenario, 3);
+      const { action, target, parameters } = step.scenario.fix;
+      sim.apply({ action, target, parameters });
+      sim.advance(2);
+      expect(sim.verify().recovered, step.scenario.id).toBe(true);
+    }
+    const s5 = new Simulation(LEARNING_SEQUENCE[4]!.scenario, 3);
+    expect(s5.apply({ action: "restart_service", target: "payment-worker", parameters: {} }).applied).toBe(false);
   });
 });

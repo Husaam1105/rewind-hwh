@@ -1,0 +1,22 @@
+{
+  "documentId": "pm-tailscale-2024-1",
+  "kind": "postmortem_lesson",
+  "content": "Tailscale's website was unreachable for about 90 minutes because its TLS certificates expired: a custom IPv6 proxy blocked automatic renewal, and expiry probers only tested the IPv6 path, which presented a different valid certificate. Manually renewing the certificates fixed it; monitoring every endpoint path for certificate expiry would have caught it.",
+  "provenance": "postmortem",
+  "sourceUrl": "https://tailscale.com/blog/tls-outage-20240307",
+  "fingerprint": {
+    "service": "api-gateway",
+    "version": "external",
+    "architectureRevision": "external",
+    "configHash": "external",
+    "symptoms": [
+      "cert_expiry_errors",
+      "error_rate_up"
+    ]
+  },
+  "claimedCause": {
+    "component": "api-gateway",
+    "condition": "cert_expired"
+  },
+  "learnedAt": "2024-03-29T00:00:00Z"
+}

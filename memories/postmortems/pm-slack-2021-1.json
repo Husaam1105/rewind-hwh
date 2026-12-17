@@ -1,0 +1,29 @@
+{
+  "documentId": "pm-slack-2021-1",
+  "kind": "postmortem_lesson",
+  "content": "Slack became largely unavailable on the first workday of 2021 when a traffic surge overwhelmed the AWS Transit Gateway, and the resulting packet loss saturated its web tier while autoscaling removed instances and overloaded provisioning. Adding capacity (AWS scaling the gateway, Slack restoring web instances) recovered service; pre-scaling ahead of known peaks would have helped.",
+  "provenance": "postmortem",
+  "sourceUrl": "https://slack.engineering/slacks-outage-on-january-4th-2021/",
+  "fingerprint": {
+    "service": "api-gateway",
+    "version": "external",
+    "architectureRevision": "external",
+    "configHash": "external",
+    "symptoms": [
+      "upstream_timeouts",
+      "latency_p99_up",
+      "error_rate_up",
+      "cpu_saturation"
+    ]
+  },
+  "claimedCause": {
+    "component": "api-gateway",
+    "condition": "overload"
+  },
+  "action": {
+    "action": "scale_service",
+    "target": "api-gateway",
+    "parameters": {}
+  },
+  "learnedAt": "2021-02-01T00:00:00Z"
+}

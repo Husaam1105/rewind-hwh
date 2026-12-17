@@ -1,0 +1,28 @@
+{
+  "documentId": "pm-stripe-2019-1",
+  "kind": "postmortem_lesson",
+  "content": "Most Stripe API requests failed for about half an hour because a database shard, after an upgrade that introduced a latent failover bug, stalled and could not elect a new primary, so it stopped accepting writes. Restarting the cluster's nodes forced a successful election and recovered the API; monitoring for stalled replicas and isolating single-shard failures were the follow-ups.",
+  "provenance": "postmortem",
+  "sourceUrl": "https://stripe.com/rcas/2019-07-10",
+  "fingerprint": {
+    "service": "database",
+    "version": "external",
+    "architectureRevision": "external",
+    "configHash": "external",
+    "symptoms": [
+      "payment_latency_up",
+      "checkout_5xx_spike",
+      "error_rate_up"
+    ]
+  },
+  "claimedCause": {
+    "component": "database",
+    "condition": "degraded"
+  },
+  "action": {
+    "action": "restart_service",
+    "target": "database",
+    "parameters": {}
+  },
+  "learnedAt": "2019-07-12T00:00:00Z"
+}

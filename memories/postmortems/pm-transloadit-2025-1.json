@@ -1,0 +1,28 @@
+{
+  "documentId": "pm-transloadit-2025-1",
+  "kind": "postmortem_lesson",
+  "content": "Transloadit's US-East queue processing stalled and notifications were delayed because an internal endpoint failed to release Redis connections on error paths, exhausting Redis connection limits on a shared pool. Recycling the affected processes and hot-patching the cleanup path fixed it; guaranteed cleanup on errors and separate Redis pools were the lessons.",
+  "provenance": "postmortem",
+  "sourceUrl": "https://transloadit.com/blog/2025/09/us-east-redis-connection-exhaustion-post-mortem/",
+  "fingerprint": {
+    "service": "notification-service",
+    "version": "external",
+    "architectureRevision": "external",
+    "configHash": "external",
+    "symptoms": [
+      "notification_delays",
+      "upstream_timeouts",
+      "error_rate_up"
+    ]
+  },
+  "claimedCause": {
+    "component": "redis",
+    "condition": "pool_exhausted"
+  },
+  "action": {
+    "action": "restart_service",
+    "target": "notification-service",
+    "parameters": {}
+  },
+  "learnedAt": "2025-09-03T00:00:00Z"
+}

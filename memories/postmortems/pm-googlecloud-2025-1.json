@@ -1,0 +1,30 @@
+{
+  "documentId": "pm-googlecloud-2025-1",
+  "kind": "postmortem_lesson",
+  "content": "Google Cloud APIs returned widespread 503s when a policy record with blank fields replicated globally and hit a new, unflagged quota-check path in Service Control, crashing its binaries in a loop in every region. A red-button switch disabling that path recovered most regions; feature-flagging new code, failing open and backoff on restarts would have prevented or shortened it.",
+  "provenance": "postmortem",
+  "sourceUrl": "https://status.cloud.google.com/incidents/ow5i3PPK96RduMcb1SsW",
+  "fingerprint": {
+    "service": "auth-service",
+    "version": "external",
+    "architectureRevision": "external",
+    "configHash": "external",
+    "symptoms": [
+      "crash_loop_restarts",
+      "error_rate_up",
+      "config_change"
+    ]
+  },
+  "claimedCause": {
+    "component": "auth-service",
+    "condition": "crash_loop"
+  },
+  "action": {
+    "action": "set_config",
+    "target": "auth-service",
+    "parameters": {
+      "quota_check_enabled": false
+    }
+  },
+  "learnedAt": "2025-06-13T00:00:00Z"
+}

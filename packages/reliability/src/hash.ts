@@ -21,7 +21,7 @@ export function canonicalJson(value: unknown): string {
  * from its own store (Firestore, keyed by documentId), never from the memory text it recalls.
  */
 export function memoryHash(
-  m: Pick<MemoryRecord, "documentId" | "kind" | "content" | "provenance" | "fingerprint" | "claimedCause" | "action" | "learnedAt" | "sourceUrl">,
+  m: Pick<MemoryRecord, "documentId" | "kind" | "content" | "provenance" | "fingerprint" | "claimedCause" | "action" | "learnedAt" | "sourceUrl" | "corrects">,
   key: string,
 ): string {
   if (key.length < 16) throw new Error("integrity key must be at least 16 characters");
@@ -35,6 +35,7 @@ export function memoryHash(
     claimedCause: m.claimedCause,
     action: m.action,
     learnedAt: m.learnedAt,
+    corrects: m.corrects,
   };
   return createHmac("sha256", key).update(canonicalJson(covered)).digest("hex");
 }

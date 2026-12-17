@@ -30,3 +30,29 @@ export const ARCH_REV_4: Topology = {
       { name: "payment-consumer", version: "1.0", configHash: "cfg-pc-1", dependsOn: ["database"], baseLatencyMs: 55, baseErrorRate: 0.001 },
     ]),
 };
+
+/**
+ * arch-rev-5: timeouts and connection-pool settings move out of each service into config-service.
+ * Services that read their settings from it get new config hashes; fixes become set_config on config-service.
+ */
+export const ARCH_REV_5: Topology = {
+  architectureRevision: "arch-rev-5",
+  services: ARCH_REV_4.services
+    .map((s): ServiceSpec => {
+      if (s.name === "payment-service" || s.name === "order-service" || s.name === "checkout-service") {
+        return { ...s, configHash: s.configHash.replace(/-\d+$/, "-5"), dependsOn: [...s.dependsOn, "config-service"] };
+      }
+      return s;
+    })
+    .concat([
+      { name: "config-service", version: "1.0", configHash: "cfg-cfg-1", dependsOn: ["database"], baseLatencyMs: 10, baseErrorRate: 0.0005 },
+    ]),
+};
+
+/** Topology with one service's version (and optionally config) changed, e.g. after a deploy. */
+export function withService(t: Topology, name: string, change: { version?: string; configHash?: string }): Topology {
+  return {
+    ...t,
+    services: t.services.map((s) => (s.name === name ? { ...s, ...change } : s)),
+  };
+}

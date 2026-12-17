@@ -10,3 +10,4 @@ coverage/
 apps/api/agent_config.yaml
 experiments/results/*.local.json
 .DS_Store
+*.tsbuildinfo

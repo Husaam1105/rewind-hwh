@@ -102,6 +102,10 @@ export class Simulation {
   /** Apply an allowlisted action. Only the scenario's real fix clears its fault. */
   apply(action: ProposedAction): ActionResult {
     this.stateVersion++;
+    if (action.target && !this.scenario.topology.services.some((s) => s.name === action.target)) {
+      return { applied: false, resolvedFaults: [], note: `${action.target} does not exist in ${this.scenario.topology.architectureRevision}` };
+    }
+    if (action.action === "none") return { applied: false, resolvedFaults: [], note: "no action" };
     const fix = this.scenario.fix;
     const matches =
       action.action === fix.action &&

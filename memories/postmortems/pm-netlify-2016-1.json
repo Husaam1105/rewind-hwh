@@ -1,0 +1,22 @@
+{
+  "documentId": "pm-netlify-2016-1",
+  "kind": "postmortem_lesson",
+  "content": "Netlify's API and origin database stopped responding when its disk filled, after spam sign-ups accelerated growth and a planned migration's replication method consumed the remaining space. Moving to a much larger filesystem and restarting the database fixed it; alerting on the rate of disk growth would have given earlier warning.",
+  "provenance": "postmortem",
+  "sourceUrl": "https://www.netlify.com/blog/2016/12/01/learning-review-for-our-22-november-api-and-origin-outage/",
+  "fingerprint": {
+    "service": "database",
+    "version": "external",
+    "architectureRevision": "external",
+    "configHash": "external",
+    "symptoms": [
+      "disk_full",
+      "error_rate_up"
+    ]
+  },
+  "claimedCause": {
+    "component": "database",
+    "condition": "disk_full"
+  },
+  "learnedAt": "2016-12-01T00:00:00Z"
+}

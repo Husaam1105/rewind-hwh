@@ -1,0 +1,24 @@
+{
+  "documentId": "pm-slack-2022-1",
+  "kind": "postmortem_lesson",
+  "content": "Slack users could not connect because a staged Consul upgrade restarted cache nodes, the cache hit rate collapsed, and the cache-miss path fanned a scatter query across every database shard until queries timed out and caches could never refill. Throttling client boot, pausing the rollout and rewriting the query to read only missing data let the cache warm back up.",
+  "provenance": "postmortem",
+  "sourceUrl": "https://slack.engineering/slacks-incident-on-2-22-22/",
+  "fingerprint": {
+    "service": "redis",
+    "version": "external",
+    "architectureRevision": "external",
+    "configHash": "external",
+    "symptoms": [
+      "cache_miss_spike",
+      "db_pool_wait_high",
+      "login_failures",
+      "upstream_timeouts"
+    ]
+  },
+  "claimedCause": {
+    "component": "redis",
+    "condition": "degraded"
+  },
+  "learnedAt": "2022-04-26T00:00:00Z"
+}

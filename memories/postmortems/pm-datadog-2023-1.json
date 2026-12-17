@@ -1,0 +1,23 @@
+{
+  "documentId": "pm-datadog-2023-1",
+  "kind": "postmortem_lesson",
+  "content": "Datadog lost access to most of its regions when an automatic systemd security update restarted systemd-networkd, which deleted container network routes and took nodes offline in five regions during the same update window. Rebuilding compute region by region restored service; disabling the legacy auto-update channel was the main fix.",
+  "provenance": "postmortem",
+  "sourceUrl": "https://www.datadoghq.com/blog/2023-03-08-multiregion-infrastructure-connectivity-issue/",
+  "fingerprint": {
+    "service": "api-gateway",
+    "version": "external",
+    "architectureRevision": "external",
+    "configHash": "external",
+    "symptoms": [
+      "error_rate_up",
+      "upstream_timeouts",
+      "config_change"
+    ]
+  },
+  "claimedCause": {
+    "component": "api-gateway",
+    "condition": "down"
+  },
+  "learnedAt": "2023-05-16T00:00:00Z"
+}

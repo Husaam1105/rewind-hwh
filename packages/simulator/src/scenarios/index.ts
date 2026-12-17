@@ -1,5 +1,6 @@
 import type { Scenario } from "../types";
 import { ARCH_REV_3, ARCH_REV_4 } from "../topology";
+import { makeDnsFailure, makeRedisFailure } from "../factories";
 
 // Seed memories here are the scenario's own fixtures. Lessons from real public postmortems
 // live in /memories (Developer 4) and are mapped onto these services with their source URLs.
@@ -206,7 +207,13 @@ export const queueBacklog: Scenario = {
   ],
 };
 
-export const SCENARIOS: Scenario[] = [deploymentRegression, connectionExhaustion, dependencyTimeout, queueBacklog];
+/** Scenario 3: Redis out of memory on today's architecture (limits changed in arch-rev-4). */
+export const redisOutOfMemory: Scenario = { ...makeRedisFailure("s3-redis-memory", ARCH_REV_4), title: "Logins and checkout failing: Redis out of memory" };
+
+/** Scenario 6: a failure no memory covers; REWIND should diagnose freshly or abstain. */
+export const novelDns: Scenario = makeDnsFailure("s6-novel-dns", ARCH_REV_4);
+
+export const SCENARIOS: Scenario[] = [deploymentRegression, connectionExhaustion, redisOutOfMemory, dependencyTimeout, queueBacklog, novelDns];
 
 // ARCH_REV_3 is imported for scenarios in the learning sequence that run before the refactor.
 void ARCH_REV_3;

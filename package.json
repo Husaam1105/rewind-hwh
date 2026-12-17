@@ -14,7 +14,9 @@
     "test": "pnpm -r run test",
     "typecheck": "pnpm -r run typecheck",
     "check:independence": "node scripts/check-independence.mjs",
-    "ci": "pnpm run check:independence && pnpm run build:packages && pnpm run typecheck && pnpm run test"
+    "ci": "pnpm run check:independence && pnpm run build:packages && pnpm run typecheck && pnpm run test",
+    "sequence": "pnpm --filter @rewind/api run build && pnpm --filter @rewind/api run sequence",
+    "start:api": "pnpm --filter @rewind/api run start"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

@@ -1,0 +1,29 @@
+{
+  "documentId": "pm-cloudflare-2019-1",
+  "kind": "postmortem_lesson",
+  "content": "Cloudflare's edge returned 502s worldwide after a WAF managed-rule update shipped a regular expression that backtracked catastrophically and pinned every CPU serving HTTP traffic. Disabling the WAF globally and reverting the rule fixed it; staged rollouts and CPU-cost testing of rules would have contained it.",
+  "provenance": "postmortem",
+  "sourceUrl": "https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/",
+  "fingerprint": {
+    "service": "api-gateway",
+    "version": "external",
+    "architectureRevision": "external",
+    "configHash": "external",
+    "symptoms": [
+      "cpu_saturation",
+      "checkout_5xx_spike",
+      "error_rate_up",
+      "config_change"
+    ]
+  },
+  "claimedCause": {
+    "component": "api-gateway",
+    "condition": "bad_deploy"
+  },
+  "action": {
+    "action": "rollback_deployment",
+    "target": "api-gateway",
+    "parameters": {}
+  },
+  "learnedAt": "2019-07-12T00:00:00Z"
+}

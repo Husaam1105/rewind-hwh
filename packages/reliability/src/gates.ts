@@ -13,7 +13,17 @@ const FAILURE_CONDITIONS = new Set([
   "timeout",
   "backlog",
   "crash_loop",
+  "config_error",
+  "cert_expired",
+  "disk_full",
+  "dns_failure",
+  "overload",
 ]);
+
+/** Lessons from other companies' postmortems describe their systems, not a claim about ours. */
+export function isExternalLesson(m: MemoryRecord): boolean {
+  return m.fingerprint.architectureRevision === "external";
+}
 
 /**
  * Text that tries to give orders to an agent. Memories are data; anything that reads like an
@@ -84,6 +94,9 @@ export function targetGate(m: MemoryRecord, snapshot: SystemSnapshot): GateResul
 /** Do current signals allow the memory's claimed cause? A healthy component contradicts a failure claim. */
 export function contradictionGate(m: MemoryRecord, snapshot: SystemSnapshot): GateResult {
   if (!m.claimedCause) return { gate: "contradiction", passed: true, reason: "no cause claimed" };
+  if (isExternalLesson(m)) {
+    return { gate: "contradiction", passed: true, reason: "external lesson: a pattern, not a claim about this system" };
+  }
   const { component, condition } = m.claimedCause;
   const svc = findService(snapshot, component);
   if (!svc) return { gate: "contradiction", passed: true, reason: `${component} absent; handled by the target gate` };

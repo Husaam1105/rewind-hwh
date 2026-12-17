@@ -1,0 +1,22 @@
+{
+  "documentId": "pm-gitlab-2017-1",
+  "kind": "postmortem_lesson",
+  "content": "GitLab.com was down about 18 hours and lost production data after a load spike broke Postgres replication and, while rebuilding the secondary, an engineer deleted the primary's data directory; the regular backups had been failing unnoticed. Restoring from a 6-hour-old LVM snapshot recovered the site; tested, alerted, owned backups would have prevented the loss.",
+  "provenance": "postmortem",
+  "sourceUrl": "https://about.gitlab.com/blog/2017/02/10/postmortem-of-database-outage-of-january-31/",
+  "fingerprint": {
+    "service": "database",
+    "version": "external",
+    "architectureRevision": "external",
+    "configHash": "external",
+    "symptoms": [
+      "error_rate_up",
+      "latency_p99_up"
+    ]
+  },
+  "claimedCause": {
+    "component": "database",
+    "condition": "down"
+  },
+  "learnedAt": "2017-02-10T00:00:00Z"
+}

@@ -1,0 +1,23 @@
+{
+  "documentId": "pm-hex-2022-1",
+  "kind": "postmortem_lesson",
+  "content": "Hex's production Postgres ran out of disk after a recreated database tunnel broke Fivetran's connection, so the write-ahead log was never consumed and grew faster than storage could be expanded. Promoting a read replica restored service; disk-space and replication-consumer alerting would have flagged it days earlier.",
+  "provenance": "postmortem",
+  "sourceUrl": "https://hex.tech/blog/we-took-down-production/",
+  "fingerprint": {
+    "service": "database",
+    "version": "external",
+    "architectureRevision": "external",
+    "configHash": "external",
+    "symptoms": [
+      "disk_full",
+      "error_rate_up",
+      "latency_p99_up"
+    ]
+  },
+  "claimedCause": {
+    "component": "database",
+    "condition": "disk_full"
+  },
+  "learnedAt": "2022-11-17T00:00:00Z"
+}

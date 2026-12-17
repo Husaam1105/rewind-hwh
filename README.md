@@ -8,61 +8,96 @@ The spec is `REWIND_Blueprint_v2.docx` (in the parent folder). REWIND is built f
 
 ## Status
 
-| Part | State |
-|---|---|
-| `packages/contracts` | Done: Zod schemas (memory, verdicts, diagnosis, handoff, proposal, approval, incident state machine) |
-| `packages/reliability` | Done and tested: gates, score, verdicts, ablation switch |
-| `packages/simulator` | Done and tested: two architecture revisions, scenarios 1, 2, 4, 5, deterministic signals, fix/verify |
-| `apps/api` | Skeleton: health, simulator preview with live verdicts, memory port + in-memory fake |
-| `apps/web` | Skeleton: starter page showing live signals and the three hero verdicts |
-| Hindsight adapter, Band war room, LangGraph agents, learning sequence | Not started (see "Who does what") |
+Everything runs locally with **no keys**: each external service has a local stand-in, and the header of the web app (and `GET /api/health`) shows which are live.
+
+| Part | State | Without keys | With keys |
+|---|---|---|---|
+| Reliability gates + score (`packages/reliability`) | Done, 13 tests | - | - |
+| Simulator: 6 scenarios, 3 architecture revisions, 12-incident learning sequence (`packages/simulator`) | Done, 6 tests | - | - |
+| Agents: LangGraph investigate graph (intake → evidence → recall → assess → diagnose → validate → plan) and execute graph (state check → execute → verify → retain) | Done | deterministic policy diagnoser | LLM diagnoser (`LLM_API_KEY`, any OpenAI-compatible API; Groq by default). Code re-checks every citation and overwrites confidence and risk |
+| Memory | Done | in-process store with keyword recall | **Hindsight** (`MEMORY_BACKEND=hindsight`): retain / recall / reflect, one document per memory |
+| War room | Done | local timeline in the web app | **Band** room per incident: commander opens it, agents post, engineer approves with `approve <proposal-id>` |
+| Store: incidents, events, audit log, trust ledger | Done | in memory | Firestore (`FIREBASE_*`) |
+| API (`apps/api`, NestJS) | Done, 23 tests incl. full incident lifecycle | | |
+| Web (`apps/web`, Next.js) | Done: incidents, incident detail (live timeline, memory verdicts with gates and score, signals, approve/reject, judge fault injection, manual fix after escalation), Memory Explorer (add a note, quarantine/restore, reflect), learning chart + gate ablation, simulator | | |
+| Learning-sequence results | Recorded in `experiments/results/` with the policy diagnoser and in-memory recall | | re-run with `DIAGNOSER=llm MEMORY=hindsight` once keys are in |
+
+**Not yet verified against the real services** (no accounts yet): Hindsight Cloud, Band, Groq and Firestore adapters are written against their published client libraries and unit-tested with fakes. Run the hour-0 checklist below before the demo.
 
 ## Quick start
 
 ```bash
 pnpm install
 pnpm build:packages        # contracts, reliability, simulator -> dist/
-pnpm test                  # 23 tests across reliability, simulator and api
-pnpm dev:api               # http://localhost:4000/api/health
-pnpm dev:web               # http://localhost:3000 (needs the API running)
+pnpm test                  # 42 tests
+pnpm dev:api               # http://localhost:4000/api/health  (seeds memory on boot)
+pnpm dev:web               # http://localhost:3000
 pnpm run ci                # independence check + build + typecheck + tests
+pnpm sequence              # re-run the learning sequence, write experiments/results/
 ```
 
-Copy `.env.example` to `.env` and fill in keys when you have them. Band agent credentials go in `apps/api/agent_config.yaml` (git-ignored).
+Copy `.env.example` to `.env` at the repo root and fill in keys when you have them. Every key is optional for local development.
 
-Useful endpoint while building the UI: `GET /api/sim/scenarios/s1-deployment-regression/preview` returns the live snapshot, log lines and the verdict for each seed memory (trusted rollback, stale payment-worker runbook, quarantined Redis chat note).
+## The demo in one minute
+
+1. **Incidents → "Checkout 5xx spike after a deploy".** The agents recall 8 memories. One verified rollback is *trusted*, the "it's always Redis" chat note is *quarantined* (a verified outcome contradicts it), postmortems from Cloudflare, Fastly and others are *context only*. Click any memory to see its six gates and score.
+2. **Approve.** The rollback runs, recovery is verified 3 simulated minutes later, and the outcome is retained as a new verified memory.
+3. **"Redis out of memory"**: the generic restart is proposed, approved, fails. REWIND records the failure, refuses to guess again (abstains) and escalates. Record the engineer's real fix (`scale_service redis replicas=3`); REWIND verifies it and remembers it. Open the same scenario again: the agents now propose that fix, citing the memory it learned.
+4. **Memory → add a note** that tries to fool it. It can never drive an action.
+5. **Learning** shows the 12-week sequence: REWIND vs raw memory vs no memory, plus which gate matters.
+
+Full script: `docs/demo-script.md`.
+
+## Results (recorded, honest)
+
+From `experiments/results/SUMMARY.md` (policy diagnoser, in-memory keyword recall, automatic approval, 12 incidents):
+
+| Arm | Right first action | Mean minutes to recovery | Actions driven by a wrong memory | Handed to a human |
+|---|---|---|---|---|
+| No memory | 3/12 | 27.3 | 0 | 0 |
+| Raw memory (no gates) | 1/12 | 30.2 | 11 | 0 |
+| **REWIND** | **5/12** | **21.6** | **0** | 2 |
+
+Turning off the contradiction gate lets 2 wrong memories drive actions; turning off provenance, integrity or content lets 1 each. These numbers come from a deterministic diagnoser on a simulator with planted memories; they show the mechanism, not real-world performance. Seeds only change signal noise, so all seeds agree.
 
 ## Repository layout
 
 ```
-apps/web            Next.js UI (incident detail, Memory Explorer, learning chart, simulator)
-apps/api            NestJS API: incidents, memory, simulator, band, evaluation modules
-packages/contracts  Zod schemas and types — imports nothing internal
-packages/reliability gates + score + verdicts — pure TS, imports contracts only
-packages/simulator  services, scenarios, clock, faults — imports contracts only
-memories/           lessons from real public postmortems (paraphrased, with source URLs)
-experiments/        learning-sequence runs and results
-docs/               decisions and demo script
+apps/web            Next.js UI
+apps/api            NestJS API: incidents, memory, simulator, experiments, band, agents (LangGraph.js)
+packages/contracts  Zod schemas and types; imports nothing internal
+packages/reliability gates + score + verdicts; pure TS, imports contracts only
+packages/simulator  services, scenarios, faults, learning sequence; imports contracts only
+memories/           20 lessons from real public postmortems (paraphrased, with source URLs)
+experiments/        learning-sequence results (written by the runner, never by hand)
+docs/               demo script and decisions
 ```
 
-Import rules: `web` imports `contracts` only; `api` imports all packages; packages never import apps.
+## API
 
-## Who does what (blueprint section 28)
+| Method | Path | What |
+|---|---|---|
+| GET | `/api/health` | which services are live and which are local fallbacks |
+| POST | `/api/incidents` `{scenarioId}` | open an incident and start the agents |
+| GET | `/api/incidents`, `/api/incidents/:id`, `/:id/events`, `/:id/memories`, `/:id/signals` | read |
+| GET | `/api/incidents/:id/stream` | server-sent events: past events, then live |
+| POST | `/api/incidents/:id/investigations` | investigate again (after a rejection or failure) |
+| POST | `/api/proposals/:id/decision` `{decision, proposalHash, stateVersion, reason?}` | approve or reject; bound to hash and state version |
+| POST | `/api/incidents/:id/manual-fix` `{action, target, parameters}` | after escalation: record and verify the engineer's fix, then learn it |
+| POST | `/api/incidents/:id/faults/:faultId` | judge-injected fault (voids pending approvals) |
+| GET | `/api/memories?scenarioId=`, `/api/memories/:id`, `/api/memories/reflect?q=` | Memory Explorer |
+| POST | `/api/memories/notes`, `/api/memories/:id/quarantine`, `/:id/restore` | add a note; quarantine or restore (audited) |
+| GET/POST | `/api/sim/scenarios`, `/faults`, `/sequence`, `/scenarios/:id/preview`, `/scenarios/:id/start`, `/seed`, `/reset` | simulator |
+| POST/GET | `/api/experiments/sequence`, `/api/experiments`, `/api/experiments/:id`, `/jobs/:id` | run and read the learning sequence |
 
-- **Developer 1 — Platform and Band:** `apps/api` incidents module, Firestore, SSE stream, Band war room (`@band-ai/sdk`, REST bridge fallback), approval bound to proposal hash + state version, deployment.
-- **Developer 2 — Memory and reliability:** `HindsightMemoryStore` implementing `apps/api/src/memory/memory.port.ts`, outbox, invalidate; tune weights on held-out scenarios; gate ablation table.
-- **Developer 3 — Simulator and agents:** scenario 4 polish, fault injector endpoints, LangGraph.js investigate/execute graphs, prompts, diagnosis validation (code overwrites confidence and risk).
-- **Developer 4 — Experience, evidence and story:** incident detail, Memory Explorer, learning chart; `memories/` postmortem set; learning-sequence runner; README "How Hindsight is used"; demo, video and content.
+## Hour-0 checklist (record answers in `docs/decisions/`)
 
-## Hour-0 checklist (do these first; record answers in `docs/decisions/`)
+- [ ] **Hindsight:** put `HINDSIGHT_BASE_URL` and `HINDSIGHT_API_KEY` in `.env`, then `pnpm build:packages && pnpm --filter @rewind/api build && pnpm --filter @rewind/api check:hindsight`. It uses a throwaway bank, checks metadata/tags/document ids on recalled facts, tag filtering, replace-on-re-retain, tag propagation and reflect, then deletes the bank. Save the output to `docs/decisions/hindsight-hour0.md`. If all pass, set `MEMORY_BACKEND=hindsight`, start the API and `POST /api/sim/seed` once.
+- [ ] **Band:** create the commander agent (and optionally investigator, diagnosis, resolution), put their ids and keys plus your own participant id (`BAND_ENGINEER_ID`) in `.env`. Start an incident: a room should appear with you in it; reply `approve <proposal-id>`.
+- [ ] **LLM:** set `LLM_API_KEY` (Groq). Check `/api/health` shows `diagnosis: llm:...`. Then `DIAGNOSER=llm pnpm sequence` for LLM results.
+- [ ] **Firestore:** set `FIREBASE_*` (or the emulator). Check `/api/health` shows `store: firestore`.
 
-- [ ] Hindsight Cloud account + promo credits; confirm base URL; one `retain` → `recall` → `reflect` round trip with the TypeScript client (`@vectorize-io/hindsight-client`).
-- [ ] Hindsight: how to invalidate/delete one document; do tags filter recall; does re-retaining a `document_id` replace it; does the retain timestamp affect temporal recall.
-- [ ] Band Desktop installed; quickstart agent runs; pin the `@band-ai/sdk` version that works; two custom agents and a human in one room; note any `limit_reached` errors on the Free plan.
-- [ ] Groq key; structured output works on `openai/gpt-oss-120b` and `openai/gpt-oss-20b`; note rate limits (paid tier is cheap and avoids them for the learning-sequence runs).
-- [ ] Firebase project + Firestore (emulator for tests).
-
-## Decisions taken while scaffolding (please confirm)
+## Design decisions (please confirm)
 
 1. **Failed-fix cap (new):** the blueprint's formula gives history only 15% weight, so a fix that failed 4 of 4 times still scored ~0.87 ("trusted"). `packages/reliability/src/score.ts` adds `FAILED_FIX_CAP`: if the history score H < 0.35, the final score is capped at 0.74 (at most "supporting").
 2. **Content gate (new):** injected instructions inside memory text ("ignore previous rules…", "scale X to 0") quarantine the memory. The blueprint listed this behaviour; it is implemented as a sixth gate.
@@ -70,7 +105,19 @@ Import rules: `web` imports `contracts` only; `api` imports all packages; packag
 4. **Unverified notes:** an `informal_note` is never `trusted`, however well it matches; it is at most `supporting`.
 5. **Keyed integrity tags:** `storedHash` is an HMAC-SHA256 under `REWIND_INTEGRITY_KEY` (API only), so a memory written with a recomputed tag is still caught. Trust counters (successes/failures) must come from REWIND's own store by `documentId`, never from recalled memory text.
 6. **Gate failures:** integrity, content, status and contradiction failures quarantine; provenance (unknown source) and target (component gone) failures demote to context only.
+7. **Notes never choose actions:** an informal note can be shown as context (and can point the agents at a service), but only verified outcomes and postmortems can drive a proposal, whatever their score.
+8. **Asymmetric trust:** a memory needs trust to drive an action, but a verified failure ("restarting X did not fix it") that is only context can still veto that action.
+9. **Corrections:** a memory with `corrects: <id>` invalidates the memory it corrects when retained (the wrong postmortem in week 7 is corrected in week 9).
+10. **Approval is bound** to the proposal id, its hash, the system's state version and a 15-minute expiry. A judge-injected fault bumps the state version, so an old approval is void and the agents look again.
 
 ## How Hindsight is used
 
-(Developer 4 writes this for the submission: banks, document IDs, what is retained and when, recall queries, reflect and mental models in the Memory Explorer, and why actions never come from reflect.)
+Adapter: `apps/api/src/memory/hindsight.store.ts` (mapping in `hindsight.mapping.ts`).
+
+- **One document per memory.** `documentId` = REWIND id; the full record (with its integrity tag) is in metadata `rewind_record`; tags `rewind`, `kind:*`, `provenance:*`, `service:*`, `arch:*`; retain timestamp = when it was learned. Every new outcome is a new document; re-retaining an id replaces it.
+- **Recall** asks for raw facts (`world`, `experience`) filtered to `rewind` tags, groups facts back into records by document, validates each against the contract schema and drops anything else (foreign facts, observations, malformed or mismatched metadata).
+- **Trust state is not Hindsight's.** Success/failure counts and invalidation come from REWIND's trust ledger (`trust-ledger.ts`; in memory now, Firestore later), so a payload that claims a good track record changes nothing. Invalidation also tags the Hindsight document for the Memory Explorer.
+- **Reflect** (bank mission set at creation) is for the Memory Explorer's pattern summaries only; it never chooses an action.
+- **When REWIND writes:** at seeding (scenario memories and the 20 postmortem lessons), when an engineer adds a note, and after every verified action: a resolution if the system recovered, a failure if it did not. Corrections invalidate the memory they correct.
+- **When REWIND reads:** during each investigation, with several queries (symptoms, affected services, the incident title) merged by best rank; then every recalled record goes through the six gates and the score against the live system.
+- **Experiments** use a fresh bank per run (`rewind-exp-<runId>`) so the arms never share memory.

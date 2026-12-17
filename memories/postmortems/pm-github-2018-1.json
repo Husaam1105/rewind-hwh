@@ -1,0 +1,23 @@
+{
+  "documentId": "pm-github-2018-1",
+  "kind": "postmortem_lesson",
+  "content": "GitHub was degraded for about 24 hours after a 43-second network cut caused its MySQL orchestration to promote primaries in another region, leaving both sites with writes the other lacked and adding cross-country latency. Recovery meant restoring from backups and draining a large webhook backlog; preventing cross-region primary promotion was the key fix.",
+  "provenance": "postmortem",
+  "sourceUrl": "https://blog.github.com/news-insights/company-news/oct21-post-incident-analysis/",
+  "fingerprint": {
+    "service": "database",
+    "version": "external",
+    "architectureRevision": "external",
+    "configHash": "external",
+    "symptoms": [
+      "latency_p99_up",
+      "error_rate_up",
+      "notification_delays"
+    ]
+  },
+  "claimedCause": {
+    "component": "database",
+    "condition": "degraded"
+  },
+  "learnedAt": "2018-10-30T00:00:00Z"
+}

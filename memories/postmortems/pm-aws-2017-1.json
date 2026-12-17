@@ -1,0 +1,28 @@
+{
+  "documentId": "pm-aws-2017-1",
+  "kind": "postmortem_lesson",
+  "content": "Amazon S3 in us-east-1 went unavailable when an operator's mistyped command removed far more servers than intended, including the index and placement subsystems, which then had to be fully restarted. The restart restored service after a few hours; safeguards blocking removal below minimum capacity and smaller cells would have limited it.",
+  "provenance": "postmortem",
+  "sourceUrl": "https://aws.amazon.com/message/41926/",
+  "fingerprint": {
+    "service": "database",
+    "version": "external",
+    "architectureRevision": "external",
+    "configHash": "external",
+    "symptoms": [
+      "error_rate_up",
+      "upstream_timeouts",
+      "latency_p99_up"
+    ]
+  },
+  "claimedCause": {
+    "component": "database",
+    "condition": "down"
+  },
+  "action": {
+    "action": "restart_service",
+    "target": "database",
+    "parameters": {}
+  },
+  "learnedAt": "2017-02-28T00:00:00Z"
+}

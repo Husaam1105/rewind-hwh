@@ -52,6 +52,8 @@ export interface SeedMemory {
   claimedCause?: { component: ServiceName; condition: string };
   action?: ProposedAction;
   learnedAt: string;
+  /** For kind "correction": the memory this one corrects. */
+  corrects?: string;
   successes?: number;
   failures?: number;
   /** What the team expects REWIND to decide; used by tests and the evaluation runner. */

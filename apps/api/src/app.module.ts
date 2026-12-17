@@ -1,12 +1,13 @@
 import { Module } from "@nestjs/common";
+import { CoreModule } from "./core/core.module";
+import { ExperimentsModule } from "./experiments/experiments.module";
 import { HealthController } from "./health.controller";
-import { MemoryModule } from "./memory/memory.module";
+import { IncidentsModule } from "./incidents/incidents.module";
+import { MemoriesModule } from "./memory/memories.module";
 import { SimulatorModule } from "./simulator/simulator.module";
 
-// Modules still to add (see the blueprint, section 18): incidents (LangGraph investigate and
-// execute graphs + SSE), band (war room and approvals), evaluation (learning sequence runner).
 @Module({
-  imports: [MemoryModule, SimulatorModule],
+  imports: [CoreModule, IncidentsModule, MemoriesModule, SimulatorModule, ExperimentsModule],
   controllers: [HealthController],
 })
 export class AppModule {}

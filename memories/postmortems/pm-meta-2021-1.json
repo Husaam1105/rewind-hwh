@@ -1,0 +1,23 @@
+{
+  "documentId": "pm-meta-2021-1",
+  "kind": "postmortem_lesson",
+  "content": "Meta's services disappeared from the internet when a maintenance command disconnected its entire backbone (an audit tool bug failed to block it), and its DNS servers then withdrew their route advertisements so nothing could resolve Facebook's domains. Engineers had to restore the backbone on site and bring load back in stages; drills for total backbone loss were the main follow-up.",
+  "provenance": "postmortem",
+  "sourceUrl": "https://engineering.fb.com/2021/10/05/networking-traffic/outage-details/",
+  "fingerprint": {
+    "service": "api-gateway",
+    "version": "external",
+    "architectureRevision": "external",
+    "configHash": "external",
+    "symptoms": [
+      "dns_errors",
+      "error_rate_up",
+      "login_failures"
+    ]
+  },
+  "claimedCause": {
+    "component": "api-gateway",
+    "condition": "dns_failure"
+  },
+  "learnedAt": "2021-10-05T00:00:00Z"
+}

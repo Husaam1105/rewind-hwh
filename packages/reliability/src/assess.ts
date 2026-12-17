@@ -4,8 +4,7 @@ import { applicabilityScore, THRESHOLDS } from "./score";
 
 /** Gates whose failure means the memory is unsafe even as context: isolate it. */
 const QUARANTINE_GATES: ReadonlySet<GateName> = new Set(["integrity", "content", "contradiction", "status"]);
-/** Gates whose failure means the memory may inform but never drive an action. */
-const DEMOTE_GATES: ReadonlySet<GateName> = new Set(["provenance", "target"]);
+/** Any other failed gate (provenance, target, or a contradicted verified memory) demotes to context only. */
 
 export interface AssessOptions {
   now: Date;
@@ -29,10 +28,17 @@ export function assessMemory(m: MemoryRecord, snapshot: SystemSnapshot, opts: As
   const failed = gates.filter((g) => !g.passed);
   const reasons = failed.map((g) => `${g.gate}: ${g.reason}`);
 
-  if (failed.some((g) => QUARANTINE_GATES.has(g.gate))) {
+  // A verified outcome or postmortem that contradicts live signals is not poison: it describes a
+  // different failure. It may inform, never drive. Unverified claims that contradict live data are
+  // isolated (quarantine), which is how a planted "it's always Redis" note is handled.
+  const verifiedSource = m.provenance === "verified_outcome" || m.provenance === "postmortem";
+  const quarantining = failed.filter(
+    (g) => QUARANTINE_GATES.has(g.gate) && !(g.gate === "contradiction" && verifiedSource),
+  );
+  if (quarantining.length > 0) {
     return { documentId: m.documentId, verdict: "quarantined", gates, score: null, reasons };
   }
-  if (failed.some((g) => DEMOTE_GATES.has(g.gate))) {
+  if (failed.length > 0) {
     return { documentId: m.documentId, verdict: "context_only", gates, score: null, reasons };
   }
 

@@ -1,0 +1,30 @@
+{
+  "documentId": "pm-roblox-2021-1",
+  "kind": "postmortem_lesson",
+  "content": "Roblox was down for 73 hours because its single shared Consul cluster became unhealthy after a newly enabled streaming feature caused heavy lock contention, compounded by a BoltDB performance issue that slowed leader writes. Disabling streaming across Consul and compacting the store restored it; splitting the cluster and load-testing new features at scale were the follow-ups.",
+  "provenance": "postmortem",
+  "sourceUrl": "https://about.roblox.com/newsroom/2022/01/roblox-return-to-service-10-28-10-31-2021/",
+  "fingerprint": {
+    "service": "config-service",
+    "version": "external",
+    "architectureRevision": "external",
+    "configHash": "external",
+    "symptoms": [
+      "latency_p99_up",
+      "config_change",
+      "error_rate_up"
+    ]
+  },
+  "claimedCause": {
+    "component": "config-service",
+    "condition": "degraded"
+  },
+  "action": {
+    "action": "set_config",
+    "target": "config-service",
+    "parameters": {
+      "streaming_enabled": false
+    }
+  },
+  "learnedAt": "2022-01-20T00:00:00Z"
+}

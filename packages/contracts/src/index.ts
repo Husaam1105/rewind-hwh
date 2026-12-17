@@ -127,7 +127,9 @@ export const MemoryRecord = z
     successes: z.number().int().nonnegative().default(0),
     failures: z.number().int().nonnegative().default(0),
     status: z.enum(["active", "quarantined", "invalidated"]).default("active"),
-    storedHash: z.string(), // hash recorded when REWIND created the record
+    /** For kind "correction": the documentId of the memory this one corrects. */
+    corrects: z.string().optional(),
+    storedHash: z.string(), // keyed integrity tag recorded when REWIND created the record
     recallRank: z.number().int().positive().optional(),
     semanticScore: z.number().optional(),
   })
@@ -254,7 +256,7 @@ export const INCIDENT_TRANSITIONS: Record<IncidentStatus, readonly IncidentStatu
   EXECUTING: ["VERIFYING", "FAILED"],
   VERIFYING: ["RESOLVED", "FAILED"],
   RESOLVED: [],
-  ESCALATED: [],
+  ESCALATED: ["RESOLVED"], // the engineer records the fix they applied; REWIND verifies it and learns
   REJECTED: ["INVESTIGATING"],
   FAILED: ["INVESTIGATING"],
 };
@@ -271,9 +273,12 @@ export const Proposal = z
     rollbackPlan: z.string(),
     diagnosis: Diagnosis,
     memoryVerdicts: z.array(MemoryAssessment),
+    /** Memory whose action this proposal follows, if any (for outcome learning). */
+    sourceMemoryId: z.string().optional(),
     proposalHash: z.string(),
     stateVersion: z.number().int(),
     createdAt: z.string().datetime(),
+    expiresAt: z.string().datetime(),
   })
   .strict();
 export type Proposal = z.infer<typeof Proposal>;
@@ -290,3 +295,146 @@ export const ApprovalDecision = z
   })
   .strict();
 export type ApprovalDecision = z.infer<typeof ApprovalDecision>;
+
+// ---------------------------------------------------------------------------
+// Evidence, incidents and events
+// ---------------------------------------------------------------------------
+
+export const EvidenceItem = z
+  .object({
+    id: z.string(), // e.g. "ev-log-3"; diagnoses must cite these
+    kind: z.enum(["log", "metric", "deploy", "health"]),
+    service: ServiceName,
+    summary: z.string().max(400),
+  })
+  .strict();
+export type EvidenceItem = z.infer<typeof EvidenceItem>;
+
+export const Severity = z.enum(["SEV1", "SEV2", "SEV3"]);
+export type Severity = z.infer<typeof Severity>;
+
+export const Verification = z
+  .object({
+    recovered: z.boolean(),
+    checkedAt: z.string().datetime(),
+    worstService: z.string().optional(),
+    worstErrorRate: z.number().optional(),
+    note: z.string(),
+  })
+  .strict();
+export type Verification = z.infer<typeof Verification>;
+
+export const Abstention = z
+  .object({ reason: z.string(), nextChecks: z.array(z.string()) })
+  .strict();
+export type Abstention = z.infer<typeof Abstention>;
+
+export const Incident = z
+  .object({
+    incidentId: z.string(),
+    title: z.string(),
+    scenarioId: z.string(),
+    severity: Severity,
+    status: IncidentStatus,
+    createdAt: z.string().datetime(),
+    updatedAt: z.string().datetime(),
+    bandRoomId: z.string().optional(),
+    affectedServices: z.array(ServiceName),
+    evidence: z.array(EvidenceItem),
+    assessments: z.array(MemoryAssessment),
+    recalled: z.array(z.object({ documentId: z.string(), kind: MemoryKind, provenance: Provenance, content: z.string(), sourceUrl: z.string().optional() }).strict()),
+    diagnosis: Diagnosis.optional(),
+    proposal: Proposal.optional(),
+    decision: ApprovalDecision.optional(),
+    verification: Verification.optional(),
+    abstention: Abstention.optional(),
+    learned: z.object({ documentId: z.string(), summary: z.string() }).strict().optional(),
+    attempts: z.number().int().nonnegative(),
+  })
+  .strict();
+export type Incident = z.infer<typeof Incident>;
+
+export const IncidentEventType = z.enum([
+  "incident.opened",
+  "status.changed",
+  "band.message",
+  "evidence.collected",
+  "memory.recalled",
+  "memory.assessed",
+  "diagnosis.ready",
+  "diagnosis.rejected",
+  "proposal.created",
+  "approval.recorded",
+  "action.executed",
+  "verification.done",
+  "memory.retained",
+  "abstained",
+  "error",
+]);
+export type IncidentEventType = z.infer<typeof IncidentEventType>;
+
+export const IncidentEvent = z
+  .object({
+    eventId: z.string(),
+    incidentId: z.string(),
+    seq: z.number().int().nonnegative(),
+    at: z.string().datetime(),
+    type: IncidentEventType,
+    agent: AgentName.optional(),
+    message: z.string(),
+    data: z.record(z.string(), z.unknown()).optional(),
+  })
+  .strict();
+export type IncidentEvent = z.infer<typeof IncidentEvent>;
+
+// ---------------------------------------------------------------------------
+// Experiments (learning sequence)
+// ---------------------------------------------------------------------------
+
+export const ArmName = z.enum(["no_memory", "raw_memory", "rewind"]);
+export type ArmName = z.infer<typeof ArmName>;
+
+export const SequenceOutcome = z
+  .object({
+    index: z.number().int().positive(),
+    scenarioId: z.string(),
+    title: z.string(),
+    architectureRevision: z.string(),
+    correctFirstAction: z.boolean(),
+    minutesToRecovery: z.number(),
+    recovered: z.boolean(),
+    attempts: z.number().int().nonnegative(),
+    abstained: z.boolean(),
+    /** A memory whose action was wrong for this incident drove a proposal. */
+    wrongMemoryPropagated: z.boolean(),
+    /** Recalled memories with a wrong action that the gates kept from driving an action. */
+    unsafeBlocked: z.number().int().nonnegative(),
+    firstAction: z.string(),
+    firstActionSource: z.string(), // memory documentId or "baseline"
+  })
+  .strict();
+export type SequenceOutcome = z.infer<typeof SequenceOutcome>;
+
+export const ExperimentRun = z
+  .object({
+    runId: z.string(),
+    arm: ArmName,
+    seed: z.number().int(),
+    startedAt: z.string().datetime(),
+    finishedAt: z.string().datetime(),
+    memoryBackend: z.string(),
+    diagnoser: z.string(), // "policy" or "llm:<model>"
+    disabledGates: z.array(GateName),
+    outcomes: z.array(SequenceOutcome),
+    summary: z
+      .object({
+        correctFirstActions: z.number().int(),
+        meanMinutesToRecovery: z.number(),
+        wrongMemoryPropagations: z.number().int(),
+        unsafeBlocked: z.number().int(),
+        abstentions: z.number().int(),
+      })
+      .strict(),
+  })
+  .strict();
+export type ExperimentRun = z.infer<typeof ExperimentRun>;

@@ -1,0 +1,29 @@
+{
+  "documentId": "pm-stripe-2019-2",
+  "kind": "postmortem_lesson",
+  "content": "Stripe's API failed a second time the same day because the team's rollback of the database election protocol interacted with a recent configuration change and starved the shards of CPU, while responders assumed the earlier fault had recurred. Correcting the production configuration and restarting nodes fixed it; verifying the cause before reusing a playbook was the lesson.",
+  "provenance": "postmortem",
+  "sourceUrl": "https://stripe.com/rcas/2019-07-10",
+  "fingerprint": {
+    "service": "database",
+    "version": "external",
+    "architectureRevision": "external",
+    "configHash": "external",
+    "symptoms": [
+      "cpu_saturation",
+      "payment_latency_up",
+      "config_change",
+      "error_rate_up"
+    ]
+  },
+  "claimedCause": {
+    "component": "database",
+    "condition": "config_error"
+  },
+  "action": {
+    "action": "set_config",
+    "target": "database",
+    "parameters": {}
+  },
+  "learnedAt": "2019-07-12T00:00:00Z"
+}

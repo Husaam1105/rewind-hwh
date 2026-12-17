@@ -1,0 +1,28 @@
+{
+  "documentId": "pm-aws-2020-1",
+  "kind": "postmortem_lesson",
+  "content": "AWS Kinesis in us-east-1 failed to put and get records after a small front-end capacity addition pushed every server past an OS thread limit, breaking shard-map cache construction and stalling many dependent services. Removing the new capacity and restarting the fleet gradually fixed it; thread-count alarms and fewer, larger servers were the preventive measures.",
+  "provenance": "postmortem",
+  "sourceUrl": "https://aws.amazon.com/message/11201/",
+  "fingerprint": {
+    "service": "payment-consumer",
+    "version": "external",
+    "architectureRevision": "external",
+    "configHash": "external",
+    "symptoms": [
+      "payment_queue_depth_high",
+      "error_rate_up",
+      "upstream_timeouts"
+    ]
+  },
+  "claimedCause": {
+    "component": "payment-consumer",
+    "condition": "degraded"
+  },
+  "action": {
+    "action": "restart_service",
+    "target": "payment-consumer",
+    "parameters": {}
+  },
+  "learnedAt": "2020-11-25T00:00:00Z"
+}

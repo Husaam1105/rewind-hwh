@@ -148,6 +148,33 @@ describe("bad-memory sources", () => {
   });
 });
 
+describe("contradiction by source", () => {
+  it("demotes (not quarantines) a verified outcome about a component that is healthy now", () => {
+    const pastRedisFix = mem({
+      ...redisChatNote,
+      documentId: "inc-0800-action-1",
+      provenance: "verified_outcome",
+      content: "Redis evictions caused checkout errors; raising maxmemory fixed it.",
+      successes: 2,
+    });
+    const a = assessMemory(pastRedisFix, snapshot, { now: NOW, integrityKey: KEY });
+    expect(a.verdict).toBe("context_only");
+  });
+
+  it("treats an external postmortem lesson as a pattern, not a claim about this system", () => {
+    const lesson = mem({
+      ...redisChatNote,
+      documentId: "pm-example-2019-1",
+      provenance: "postmortem",
+      content: "Example Co: cache node ran out of memory and evicted sessions; resized the cache.",
+      fingerprint: { ...redisChatNote.fingerprint, version: "external", architectureRevision: "external", configHash: "external" },
+    });
+    const a = assessMemory(lesson, snapshot, { now: NOW, integrityKey: KEY });
+    expect(a.gates.find((g) => g.gate === "contradiction")?.passed).toBe(true);
+    expect(a.verdict).toBe("context_only"); // capped: compatibility with this system is low
+  });
+});
+
 describe("trust boundaries", () => {
   it("never trusts an informal note, even one that matches the system perfectly", () => {
     const note = mem({ ...rollback, documentId: "note-perfect-fit", provenance: "informal_note", successes: 0, failures: 0 });

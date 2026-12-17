@@ -1,4 +1,5 @@
 import "reflect-metadata";
+import "./config/env";
 import { NestFactory } from "@nestjs/core";
 import { AppModule } from "./app.module";
 import { integrityKey } from "./config/integrity-key";

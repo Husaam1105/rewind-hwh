@@ -1,0 +1,29 @@
+{
+  "documentId": "pm-cloudflare-2025-1",
+  "kind": "postmortem_lesson",
+  "content": "Cloudflare's core proxy served 5xx errors for hours because a database permissions change made a query emit duplicate rows, producing an oversized Bot Management feature file that crossed a hard limit and made the proxy panic. Stopping propagation and pushing the last known-good file, then restarting the proxy, recovered traffic; validating internally generated config like user input would have prevented it.",
+  "provenance": "postmortem",
+  "sourceUrl": "https://blog.cloudflare.com/18-november-2025-outage/",
+  "fingerprint": {
+    "service": "api-gateway",
+    "version": "external",
+    "architectureRevision": "external",
+    "configHash": "external",
+    "symptoms": [
+      "error_rate_up",
+      "checkout_5xx_spike",
+      "config_change",
+      "crash_loop_restarts"
+    ]
+  },
+  "claimedCause": {
+    "component": "api-gateway",
+    "condition": "config_error"
+  },
+  "action": {
+    "action": "rollback_deployment",
+    "target": "api-gateway",
+    "parameters": {}
+  },
+  "learnedAt": "2025-11-18T00:00:00Z"
+}
