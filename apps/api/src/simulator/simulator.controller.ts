@@ -2,6 +2,7 @@ import { Controller, Get, NotFoundException, Param, Query } from "@nestjs/common
 import type { MemoryAssessment, SystemSnapshot } from "@rewind/contracts";
 import { assessMemory } from "@rewind/reliability";
 import { SCENARIOS, Simulation } from "@rewind/simulator";
+import { integrityKey } from "../config/integrity-key";
 import { toMemoryRecord } from "./seed";
 
 @Controller("sim")
@@ -27,7 +28,7 @@ export class SimulatorController {
     const snapshot = sim.snapshot();
     const now = new Date(snapshot.takenAt);
     const verdicts = scenario.seedMemories.map((m) => ({
-      ...assessMemory(toMemoryRecord(m), snapshot, { now }),
+      ...assessMemory(toMemoryRecord(m), snapshot, { now, integrityKey: integrityKey() }),
       expected: m.expectedVerdict,
     }));
     return { snapshot, logs: sim.logs().map((l) => `[${l.service}] ${l.level} ${l.message}`), verdicts };

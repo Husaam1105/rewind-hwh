@@ -1,8 +1,10 @@
 import "reflect-metadata";
 import { NestFactory } from "@nestjs/core";
 import { AppModule } from "./app.module";
+import { integrityKey } from "./config/integrity-key";
 
 async function bootstrap(): Promise<void> {
+  integrityKey(); // fail fast in production if the key is missing
   const app = await NestFactory.create(AppModule);
   app.setGlobalPrefix("api");
   app.enableCors({ origin: process.env.ALLOWED_ORIGIN ?? "http://localhost:3000" });

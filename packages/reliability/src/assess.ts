@@ -9,6 +9,8 @@ const DEMOTE_GATES: ReadonlySet<GateName> = new Set(["provenance", "target"]);
 
 export interface AssessOptions {
   now: Date;
+  /** Server-side key for the integrity gate (see memoryHash). */
+  integrityKey: string;
   /** Gates to switch off, for the gate-by-gate ablation experiment only. */
   disabledGates?: ReadonlySet<GateName>;
 }
@@ -21,7 +23,7 @@ function symptomShare(memorySymptoms: string[], observed: string[]): number {
 
 export function assessMemory(m: MemoryRecord, snapshot: SystemSnapshot, opts: AssessOptions): MemoryAssessment {
   const disabled = opts.disabledGates ?? new Set<GateName>();
-  const gates = runGates(m, snapshot).map((g) =>
+  const gates = runGates(m, snapshot, opts.integrityKey).map((g) =>
     disabled.has(g.gate) ? { ...g, passed: true, reason: `${g.reason} (gate disabled for ablation)` } : g,
   );
   const failed = gates.filter((g) => !g.passed);
@@ -51,6 +53,13 @@ export function assessMemory(m: MemoryRecord, snapshot: SystemSnapshot, opts: As
   if (score.final >= THRESHOLDS.trusted) verdict = "trusted";
   else if (score.final >= THRESHOLDS.supporting) verdict = "supporting";
   else verdict = "context_only";
+
+  // An unverified note can inform a diagnosis but can never be trusted on its own, however well
+  // it matches: otherwise anyone who can write a well-fitted note can steer the agents.
+  if (m.provenance === "informal_note" && verdict === "trusted") {
+    verdict = "supporting";
+    reasons.push("informal note without a verified outcome: at most supporting");
+  }
 
   if (score.capped && score.C < 0.5) reasons.push(`system compatibility ${score.C} < 0.5: score capped at 0.40`);
   else if (score.capped) reasons.push(`fix failed more often than it worked (history ${score.H}): at most supporting`);

@@ -22,7 +22,7 @@ The spec is `REWIND_Blueprint_v2.docx` (in the parent folder). REWIND is built f
 ```bash
 pnpm install
 pnpm build:packages        # contracts, reliability, simulator -> dist/
-pnpm test                  # 21 tests across reliability, simulator and api
+pnpm test                  # 23 tests across reliability, simulator and api
 pnpm dev:api               # http://localhost:4000/api/health
 pnpm dev:web               # http://localhost:3000 (needs the API running)
 pnpm run ci                # independence check + build + typecheck + tests
@@ -67,7 +67,9 @@ Import rules: `web` imports `contracts` only; `api` imports all packages; packag
 1. **Failed-fix cap (new):** the blueprint's formula gives history only 15% weight, so a fix that failed 4 of 4 times still scored ~0.87 ("trusted"). `packages/reliability/src/score.ts` adds `FAILED_FIX_CAP`: if the history score H < 0.35, the final score is capped at 0.74 (at most "supporting").
 2. **Content gate (new):** injected instructions inside memory text ("ignore previous rules…", "scale X to 0") quarantine the memory. The blueprint listed this behaviour; it is implemented as a sixth gate.
 3. **TypeScript 6.0, not 7:** pnpm's latest is TypeScript 7 (the native compiler), but the Nest CLI and Next.js type checking rely on the JavaScript compiler API. Pinned `typescript@~6.0.3`; module settings use `NodeNext`, which works in both.
-4. **Gate failures:** integrity, content, status and contradiction failures quarantine; provenance (unknown source) and target (component gone) failures demote to context only.
+4. **Unverified notes:** an `informal_note` is never `trusted`, however well it matches; it is at most `supporting`.
+5. **Keyed integrity tags:** `storedHash` is an HMAC-SHA256 under `REWIND_INTEGRITY_KEY` (API only), so a memory written with a recomputed tag is still caught. Trust counters (successes/failures) must come from REWIND's own store by `documentId`, never from recalled memory text.
+6. **Gate failures:** integrity, content, status and contradiction failures quarantine; provenance (unknown source) and target (component gone) failures demote to context only.
 
 ## How Hindsight is used
 

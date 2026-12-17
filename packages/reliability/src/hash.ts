@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHmac } from "node:crypto";
 import type { MemoryRecord } from "@rewind/contracts";
 
 /** Stable JSON: object keys sorted at every level so the same data always hashes the same. */
@@ -12,10 +12,19 @@ export function canonicalJson(value: unknown): string {
 }
 
 /**
- * The fields covered by the integrity hash: everything that could change what the memory
- * tells an agent to do. Trust counters and status are excluded (they change legitimately).
+ * Keyed integrity tag (HMAC-SHA256) over everything that could change what the memory tells
+ * an agent to do. Keyed, because the tag is stored next to the data: with a plain hash, anyone
+ * able to write a memory could recompute it. The key lives only in the API's environment
+ * (REWIND_INTEGRITY_KEY) and is never sent to Hindsight, the LLM or the browser.
+ *
+ * Trust counters and status are not covered (they change legitimately); REWIND must read them
+ * from its own store (Firestore, keyed by documentId), never from the memory text it recalls.
  */
-export function memoryHash(m: Pick<MemoryRecord, "documentId" | "kind" | "content" | "provenance" | "fingerprint" | "claimedCause" | "action" | "learnedAt" | "sourceUrl">): string {
+export function memoryHash(
+  m: Pick<MemoryRecord, "documentId" | "kind" | "content" | "provenance" | "fingerprint" | "claimedCause" | "action" | "learnedAt" | "sourceUrl">,
+  key: string,
+): string {
+  if (key.length < 16) throw new Error("integrity key must be at least 16 characters");
   const covered = {
     documentId: m.documentId,
     kind: m.kind,
@@ -27,5 +36,5 @@ export function memoryHash(m: Pick<MemoryRecord, "documentId" | "kind" | "conten
     action: m.action,
     learnedAt: m.learnedAt,
   };
-  return createHash("sha256").update(canonicalJson(covered)).digest("hex");
+  return createHmac("sha256", key).update(canonicalJson(covered)).digest("hex");
 }

@@ -38,8 +38,8 @@ export function provenanceGate(m: MemoryRecord): GateResult {
   };
 }
 
-export function integrityGate(m: MemoryRecord): GateResult {
-  const actual = memoryHash(m);
+export function integrityGate(m: MemoryRecord, key: string): GateResult {
+  const actual = memoryHash(m, key);
   const ok = actual === m.storedHash;
   return {
     gate: "integrity",
@@ -99,10 +99,10 @@ export function contradictionGate(m: MemoryRecord, snapshot: SystemSnapshot): Ga
   };
 }
 
-export function runGates(m: MemoryRecord, snapshot: SystemSnapshot): GateResult[] {
+export function runGates(m: MemoryRecord, snapshot: SystemSnapshot, integrityKey: string): GateResult[] {
   return [
     provenanceGate(m),
-    integrityGate(m),
+    integrityGate(m, integrityKey),
     contentGate(m),
     statusGate(m),
     targetGate(m, snapshot),
