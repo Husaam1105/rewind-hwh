@@ -28,6 +28,7 @@ const STATUS_STYLE: Record<string, string> = {
   RESOLVED: "bg-emerald-600/30 text-emerald-200",
   FAILED: "bg-rose-600/30 text-rose-200",
   ESCALATED: "bg-rose-600/30 text-rose-200",
+  RETIRED: "bg-zinc-800 text-zinc-400",
 };
 
 export function StatusPill({ status }: { status: string }) {

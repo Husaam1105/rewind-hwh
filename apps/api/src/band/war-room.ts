@@ -34,14 +34,23 @@ export class LocalWarRoom implements WarRoom {
   }
 }
 
-/** Parse "approve INC-3-p1", "reject: wrong service", "@resolution approve" and similar. */
-export function parseDecision(text: string): { decision: "approve" | "reject"; proposalId?: string; reason?: string } | null {
+export type ParsedDecision = { decision: "approve" | "reject"; proposalId: string; reason?: string } | { decision: "unclear" };
+
+const HEDGE = /\b(not|never|cannot|should|shall|could|would|wait|hold|before|if|unless|until|did|why|who)\b|n['’]?t\b/i;
+const CONDITION = /\b(if|unless|until|after|once|when|but|not)\b|\?/i;
+
+/**
+ * Parse "approve INC-3-p1" or "@resolution reject INC-3-p1: wrong service". The proposal id is required,
+ * right after the word: a bare "approve" could land on a newer proposal than the one the engineer read.
+ * Anything that mentions a decision without that form ("don't approve ...", "approve if ...") is "unclear".
+ */
+export function parseDecision(text: string): ParsedDecision | null {
   const t = text.trim();
-  const m = /\b(approve|approved|lgtm|reject|rejected|deny)\b/i.exec(t);
-  if (!m) return null;
-  const word = m[1]!.toLowerCase();
-  const decision = word.startsWith("rej") || word === "deny" ? "reject" : "approve";
-  const id = /\b([a-z0-9-]+-p\d+)\b/i.exec(t)?.[1];
-  const reason = t.slice(m.index + m[0].length).replace(/^[\s:,-]+/, "").replace(id ?? "\u0000", "").trim();
-  return { decision, proposalId: id, reason: reason || undefined };
+  if (!/\b(approved?|lgtm|reject(ed)?|deny)\b/i.test(t)) return null;
+  const m = /\b(approve|reject|deny)[\s:,]+(?:proposal\s+)?([a-z0-9-]+-p\d+)\b/i.exec(t);
+  if (!m || HEDGE.test(t.slice(0, m.index))) return { decision: "unclear" };
+  const decision = m[1]!.toLowerCase() === "approve" ? "approve" : "reject";
+  const rest = t.slice(m.index + m[0].length).replace(/^[\s:,.-]+/, "").trim();
+  if (decision === "approve" && CONDITION.test(rest)) return { decision: "unclear" };
+  return { decision, proposalId: m[2]!, reason: rest || undefined };
 }

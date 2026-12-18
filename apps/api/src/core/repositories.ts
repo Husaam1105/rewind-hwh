@@ -1,9 +1,23 @@
+import { ConflictException } from "@nestjs/common";
 import type { ExperimentRun, Incident, IncidentEvent } from "@rewind/contracts";
 
 /** Where incidents, their append-only events and experiment runs live (record of truth). */
+export class StaleIncidentError extends ConflictException {
+  constructor(id: string) {
+    super(`incident ${id} changed while this step was running; nothing was overwritten`);
+  }
+}
+
+/** True when the stored incident is still the version the caller read. */
+export function sameVersion(stored: Incident | undefined, read: Incident): boolean {
+  return stored?.status === read.status && stored.updatedAt === read.updatedAt;
+}
+
 export interface Store {
   readonly kind: "memory" | "firestore";
   saveIncident(i: Incident): Promise<void>;
+  /** Replace `from` with `next` only if nobody changed it since it was read; otherwise StaleIncidentError. */
+  updateIncident(from: Incident, next: Incident): Promise<void>;
   getIncident(id: string): Promise<Incident | undefined>;
   listIncidents(): Promise<Incident[]>;
   appendEvent(e: IncidentEvent): Promise<void>;
@@ -25,6 +39,10 @@ export class InMemoryStore implements Store {
 
   async saveIncident(i: Incident) {
     this.incidents.set(i.incidentId, structuredClone(i));
+  }
+  async updateIncident(from: Incident, next: Incident) {
+    if (!sameVersion(this.incidents.get(from.incidentId), from)) throw new StaleIncidentError(from.incidentId);
+    this.incidents.set(next.incidentId, structuredClone(next));
   }
   async getIncident(id: string) {
     const i = this.incidents.get(id);

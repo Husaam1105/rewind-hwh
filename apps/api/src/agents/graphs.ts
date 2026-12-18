@@ -14,7 +14,7 @@ import {
   type Verification,
 } from "@rewind/contracts";
 import { canonicalJson } from "@rewind/reliability";
-import type { Simulation } from "@rewind/simulator";
+import type { Fault, Simulation } from "@rewind/simulator";
 import type { MemoryService } from "../memory/memory.service";
 import { collectEvidence, recentDeploys } from "./evidence";
 import { PolicyReasoner } from "./policy.reasoner";
@@ -269,6 +269,8 @@ export function checkApproval(p: Proposal, d: ApprovalDecision, currentStateVers
 export interface ExecutionResult {
   voided?: string;
   applied: boolean;
+  /** The action cleared a fault, even if another one keeps the system from recovering. */
+  cleared: boolean;
   note: string;
   verification?: Verification;
   learned?: MemoryRecord;
@@ -281,6 +283,7 @@ const ExecuteState = Annotation.Root({
   by: Annotation<"agents" | "human">(),
   voided: Annotation<string | null>({ reducer: (_a, b) => b, default: () => null }),
   applied: Annotation<boolean>({ reducer: (_a, b) => b, default: () => false }),
+  cleared: Annotation<Fault[]>({ reducer: (_a, b) => b, default: () => [] }),
   note: Annotation<string>({ reducer: (_a, b) => b, default: () => "" }),
   verification: Annotation<Verification | null>({ reducer: (_a, b) => b, default: () => null }),
   learned: Annotation<MemoryRecord | null>({ reducer: (_a, b) => b, default: () => null }),
@@ -289,12 +292,20 @@ type EState = typeof ExecuteState.State;
 
 export const VERIFY_AFTER_MINUTES = 3;
 
+/** What a fix may be remembered for: the fault it cleared. Undefined when it cleared none. */
+export function clearedCause(cleared: Fault[], sim: Simulation): { service: ServiceName; condition: string; symptoms: string[] } | undefined {
+  const f = cleared[0];
+  if (!f) return undefined;
+  const cause = f.fix ? { service: f.service, condition: f.condition } : sim.scenario.trueCause;
+  return { ...cause, symptoms: [...new Set(cleared.flatMap((x) => x.symptoms))] };
+}
+
 export function buildExecuteGraph(deps: RunDeps) {
   return new StateGraph(ExecuteState)
     .addNode("checkStateVersion", async (s: EState) => {
       const problem = checkApproval(s.proposal, s.decision, deps.sim.snapshot().stateVersion, deps.now());
       if (problem) {
-        await deps.emit({ type: "approval.recorded", agent: "resolution", message: `Approval void: ${problem}`, data: { problem } });
+        await deps.emit({ type: "approval.voided", agent: "resolution", message: `Approval void: ${problem}. Nothing was executed.`, data: { problem } });
         return { voided: problem };
       }
       return {};
@@ -307,7 +318,7 @@ export function buildExecuteGraph(deps: RunDeps) {
         message: `${s.proposal.action.action} on ${s.proposal.action.target ?? "-"}: ${r.note}`,
         data: { action: s.proposal.action, applied: r.applied },
       });
-      return { applied: r.applied, note: r.note };
+      return { applied: r.applied, cleared: r.cleared, note: r.note };
     })
     .addNode("verify", async () => {
       deps.sim.advance(VERIFY_AFTER_MINUTES);
@@ -333,15 +344,17 @@ export function buildExecuteGraph(deps: RunDeps) {
     .addNode("retainOutcome", async (s: EState) => {
       if (!deps.arm.learn || !deps.memory || !s.verification || !s.applied) return {};
       const blamed = s.proposal.action.target as ServiceName | undefined;
-      const fault = deps.sim.scenario.trueCause;
+      // Success or failure is about the fault this action was for: another active fault must not turn
+      // a fix that worked into a remembered failure.
+      const fixed = clearedCause(s.cleared, deps.sim);
       const learned = await deps.memory.learn({
         incidentId: s.proposal.incidentId,
         snapshot: deps.sim.snapshot(),
-        service: (s.verification.recovered ? fault.service : (blamed ?? fault.service)) as ServiceName,
-        symptoms: s.symptoms,
-        cause: s.verification.recovered ? { component: fault.service as ServiceName, condition: fault.condition } : undefined,
+        service: fixed?.service ?? blamed ?? deps.sim.scenario.trueCause.service,
+        symptoms: fixed?.symptoms ?? s.symptoms,
+        cause: fixed ? { component: fixed.service, condition: fixed.condition } : undefined,
         action: s.proposal.action,
-        recovered: s.verification.recovered,
+        recovered: fixed !== undefined,
         sourceMemoryId: s.proposal.sourceMemoryId,
         by: s.by,
         at: deps.sim.snapshot().takenAt,
@@ -373,6 +386,7 @@ export async function execute(
   return {
     voided: s.voided ?? undefined,
     applied: s.applied,
+    cleared: s.cleared.length > 0,
     note: s.note,
     verification: s.verification ?? undefined,
     learned: s.learned ?? undefined,

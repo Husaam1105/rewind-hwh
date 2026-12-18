@@ -9,6 +9,7 @@ export const FORMAT_VERSION = "1";
 /** Every REWIND document carries this tag, so recall can exclude anything else in the bank. */
 export const REWIND_TAG = "rewind";
 export const INVALIDATED_TAG = "status:invalidated";
+export const QUARANTINED_TAG = "status:quarantined";
 
 /** Fields stored in Hindsight. Counters and status are REWIND's own state (see trust-ledger.ts). */
 type StoredRecord = Omit<MemoryRecord, "successes" | "failures" | "status" | "recallRank" | "semanticScore">;
@@ -66,6 +67,38 @@ export function toRetainPayload(r: MemoryRecord): RetainPayload {
   };
 }
 
+/** The REWIND record inside a document's or fact's metadata, or why there is none. */
+export function recordFromMetadata(docId: string, meta: Record<string, unknown> | null | undefined): { record: MemoryRecord } | { reason: string } {
+  const json = meta?.[RECORD_KEY];
+  if (meta?.[FORMAT_KEY] !== FORMAT_VERSION || typeof json !== "string" || !json) return { reason: "not a REWIND record" };
+  let raw: unknown;
+  try {
+    raw = JSON.parse(json);
+  } catch {
+    return { reason: "record metadata is not valid JSON" };
+  }
+  const parsed = MemoryRecordSchema.safeParse(raw);
+  if (!parsed.success) return { reason: `record fails schema: ${parsed.error.issues[0]?.message ?? "invalid"}` };
+  if (parsed.data.documentId !== docId) return { reason: `record id ${parsed.data.documentId} does not match document ${docId}` };
+  return { record: parsed.data };
+}
+
+/**
+ * Trust state comes from REWIND's ledger. Status tags on the document can only lower trust: they keep
+ * a memory blocked after a restart that lost the in-memory ledger. An explicit restore in the ledger
+ * wins over a leftover quarantine tag.
+ */
+export function withTrust(record: MemoryRecord, trust: TrustEntry | undefined, tags: string[]): MemoryRecord {
+  const invalidated = trust?.invalidated === true || tags.includes(INVALIDATED_TAG);
+  const quarantined = trust?.quarantined ?? tags.includes(QUARANTINED_TAG);
+  return {
+    ...record,
+    successes: trust?.successes ?? 0,
+    failures: trust?.failures ?? 0,
+    status: invalidated ? "invalidated" : quarantined ? "quarantined" : "active",
+  };
+}
+
 export interface GroupedRecall {
   records: MemoryRecord[];
   /** Results that could not be turned into a REWIND record (foreign facts, observations, bad metadata). */
@@ -82,7 +115,7 @@ export function fromRecallResults(
   ledger: Map<string, TrustEntry>,
   limit: number,
 ): GroupedRecall {
-  const byDoc = new Map<string, { record: MemoryRecord; score: number; invalidTag: boolean }>();
+  const byDoc = new Map<string, { record: MemoryRecord; score: number; tags: Set<string> }>();
   const skipped: GroupedRecall["skipped"] = [];
 
   for (const r of results) {
@@ -92,50 +125,22 @@ export function fromRecallResults(
       continue;
     }
     const score = r.scores?.final ?? 0;
-    const invalidTag = (r.tags ?? []).includes(INVALIDATED_TAG);
     const seen = byDoc.get(docId);
     if (seen) {
       seen.score = Math.max(seen.score, score);
-      seen.invalidTag ||= invalidTag;
+      for (const t of r.tags ?? []) seen.tags.add(t);
       continue;
     }
-    const meta = r.metadata ?? {};
-    if (meta[FORMAT_KEY] !== FORMAT_VERSION || !meta[RECORD_KEY]) {
-      skipped.push({ id: r.id, reason: "not a REWIND record" });
-      continue;
-    }
-    let raw: unknown;
-    try {
-      raw = JSON.parse(meta[RECORD_KEY]);
-    } catch {
-      skipped.push({ id: r.id, reason: "record metadata is not valid JSON" });
-      continue;
-    }
-    const parsed = MemoryRecordSchema.safeParse(raw);
-    if (!parsed.success) {
-      skipped.push({ id: r.id, reason: `record fails schema: ${parsed.error.issues[0]?.message ?? "invalid"}` });
-      continue;
-    }
-    if (parsed.data.documentId !== docId) {
-      skipped.push({ id: r.id, reason: `record id ${parsed.data.documentId} does not match document ${docId}` });
-      continue;
-    }
-    byDoc.set(docId, { record: parsed.data, score, invalidTag });
+    const found = recordFromMetadata(docId, r.metadata);
+    if ("reason" in found) skipped.push({ id: r.id, reason: found.reason });
+    else byDoc.set(docId, { record: found.record, score, tags: new Set(r.tags ?? []) });
   }
 
-  const records = [...byDoc.values()].slice(0, limit).map(({ record, score, invalidTag }, i) => {
-    const trust = ledger.get(record.documentId);
-    const invalidated = invalidTag || trust?.invalidated === true;
-    const quarantined = trust?.quarantined === true;
-    return {
-      ...record,
-      successes: trust?.successes ?? 0,
-      failures: trust?.failures ?? 0,
-      status: invalidated ? ("invalidated" as const) : quarantined ? ("quarantined" as const) : ("active" as const),
-      recallRank: i + 1,
-      semanticScore: score,
-    };
-  });
+  const records = [...byDoc.values()].slice(0, limit).map(({ record, score, tags }, i) => ({
+    ...withTrust(record, ledger.get(record.documentId), [...tags]),
+    recallRank: i + 1,
+    semanticScore: score,
+  }));
   return { records, skipped };
 }
 

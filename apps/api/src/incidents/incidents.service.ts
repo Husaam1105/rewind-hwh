@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, type OnModuleDestroy } from "@nestjs/common";
+import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, type OnApplicationBootstrap, type OnModuleDestroy } from "@nestjs/common";
 import {
   canTransition,
   type ApprovalDecision,
@@ -6,8 +6,9 @@ import {
   type IncidentStatus,
   type MemoryAssessment,
 } from "@rewind/contracts";
+import { randomUUID } from "node:crypto";
 import { FAULT_CATALOG, SCENARIOS, Simulation, type Scenario } from "@rewind/simulator";
-import { buildProposal, execute, investigate, type AgentEvent, type RunDeps } from "../agents/graphs";
+import { buildProposal, checkApproval, clearedCause, execute, investigate, type AgentEvent, type RunDeps } from "../agents/graphs";
 import { ARMS, type Act, type Reasoner } from "../agents/types";
 import { parseDecision, WAR_ROOM, type WarRoom } from "../band/war-room";
 import { REASONER } from "../core/core.module";
@@ -15,11 +16,16 @@ import { EventBus } from "../core/event-bus";
 import { STORE, type Store } from "../core/repositories";
 import { MemoryService } from "../memory/memory.service";
 
+/** Rejected or failed actions before the engineer takes over. A void approval is neither. */
 export const MAX_ATTEMPTS = 2;
+/** Hard stop on proposals per incident, however they ended (void approvals included). */
+export const MAX_PROPOSALS = 5;
 
 interface Live {
   sim: Simulation;
   excluded: Act[];
+  /** Rejected proposals plus actions that cleared nothing. */
+  failures: number;
   stopWatch?: () => void;
   busy: boolean;
   /** Held for a whole decide() call, so two decisions (web + Band) cannot interleave. */
@@ -27,7 +33,7 @@ interface Live {
 }
 
 @Injectable()
-export class IncidentsService implements OnModuleDestroy {
+export class IncidentsService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly log = new Logger("Incidents");
   private readonly live = new Map<string, Live>();
   private counter = 0;
@@ -39,6 +45,28 @@ export class IncidentsService implements OnModuleDestroy {
     private readonly memory: MemoryService,
     private readonly bus: EventBus,
   ) {}
+
+  /** Simulations live in memory: incidents left open by an earlier process cannot continue. */
+  async onApplicationBootstrap(): Promise<void> {
+    const known = await this.store.listIncidents();
+    this.counter = Math.max(this.counter, ...known.map((i) => Number(/^INC-(\d+)/.exec(i.incidentId)?.[1] ?? 0)));
+    const n = await this.retire(known, "the API restarted");
+    if (n) this.log.log(`Retired ${n} incident(s) left open before the restart`);
+  }
+
+  private async retire(incidents: Incident[], why: string): Promise<number> {
+    let n = 0;
+    for (const i of incidents) {
+      if (this.live.has(i.incidentId) || !canTransition(i.status, "RETIRED")) continue;
+      try {
+        await this.setStatus(i, "RETIRED", { abstention: { reason: `Retired: ${why}, so its live simulation is gone.`, nextChecks: ["Open a new incident for this scenario"] } });
+        n++;
+      } catch (err) {
+        this.log.warn(`could not retire ${i.incidentId}: ${(err as Error).message}`);
+      }
+    }
+    return n;
+  }
 
   onModuleDestroy(): void {
     for (const l of this.live.values()) l.stopWatch?.();
@@ -72,13 +100,13 @@ export class IncidentsService implements OnModuleDestroy {
   }
 
   /** Open an incident for a scenario: simulation, Band room, first event. Investigation starts right after. */
-  async open(scenarioId: string, seed = Number(process.env.SIM_SEED ?? 42)): Promise<Incident> {
+  async open(scenarioId: string, seed = Number(process.env.SIM_SEED ?? 42), by = "system"): Promise<Incident> {
     const scenario = this.scenario(scenarioId);
     const sim = new Simulation(scenario, seed, new Date());
     sim.advance(5); // the alert fires a few minutes into the failure
     const snap = sim.snapshot();
     const affected = snap.services.filter((s) => s.health !== "healthy").map((s) => s.name);
-    const incidentId = `INC-${(++this.counter).toString().padStart(3, "0")}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+    const incidentId = `INC-${(++this.counter).toString().padStart(3, "0")}-${randomUUID().slice(0, 8).toUpperCase()}`;
     const now = new Date().toISOString();
     let bandRoomId: string | undefined;
     try {
@@ -102,7 +130,7 @@ export class IncidentsService implements OnModuleDestroy {
       attempts: 0,
     };
     await this.store.saveIncident(incident);
-    const l: Live = { sim, excluded: [], busy: false, deciding: false };
+    const l: Live = { sim, excluded: [], failures: 0, busy: false, deciding: false };
     this.live.set(incidentId, l);
     if (bandRoomId) l.stopWatch = this.warRoom.watch(bandRoomId, (m) => void this.onBandMessage(incidentId, m.text, m.sender));
     await this.bus.publish({
@@ -112,26 +140,51 @@ export class IncidentsService implements OnModuleDestroy {
       message: `Alert: ${scenario.title}. ${bandRoomId ? `War room opened in Band (${bandRoomId}).` : "War room: local timeline (Band not configured)."}`,
       data: { scenarioId, bandRoomId, affected },
     });
-    await this.store.audit({ at: now, actor: "system", action: "incident.open", target: incidentId, detail: scenarioId });
+    await this.store.audit({ at: now, actor: by, action: "incident.open", target: incidentId, detail: scenarioId });
     return incident;
   }
 
   /** Start (or restart after a rejection/failure) the investigation in the background. */
-  async startInvestigation(id: string): Promise<{ accepted: true }> {
+  async startInvestigation(id: string, by?: string): Promise<{ accepted: true }> {
     const l = this.requireLive(id);
     if (l.busy) throw new ConflictException("an agent run is already in progress");
-    const incident = await this.get(id);
-    if (!["OPEN", "REJECTED", "FAILED"].includes(incident.status)) {
-      throw new ConflictException(`cannot investigate from ${incident.status}`);
+    l.busy = true; // before any await, so two requests cannot both start a run
+    try {
+      const incident = await this.get(id);
+      if (!["OPEN", "REJECTED", "FAILED"].includes(incident.status)) {
+        throw new ConflictException(`cannot investigate from ${incident.status}`);
+      }
+      if (by) await this.store.audit({ at: new Date().toISOString(), actor: by, action: "incident.investigate", target: id });
+    } catch (err) {
+      l.busy = false;
+      throw err;
     }
-    l.busy = true;
-    void this.runInvestigation(id).finally(() => (l.busy = false));
+    this.launch(id, l);
     return { accepted: true };
+  }
+
+  private launch(id: string, l: Live): void {
+    l.busy = true;
+    void this.runInvestigation(id)
+      .catch((err: Error) => this.log.error(`investigation ${id} stopped: ${err.message}`))
+      .finally(() => (l.busy = false));
+  }
+
+  /** After a rejected, failed, void or partly successful step: look again, or hand over to the engineer. */
+  private async followUp(current: Incident, l: Live, reason: string): Promise<Incident> {
+    if (l.failures < MAX_ATTEMPTS && current.attempts < MAX_PROPOSALS) {
+      if (current.status === "INVESTIGATING") this.launch(current.incidentId, l);
+      else await this.startInvestigation(current.incidentId);
+    } else {
+      const i = await this.setStatus(current, "INVESTIGATING");
+      await this.setStatus(i, "ESCALATED", { abstention: { reason, nextChecks: ["Review the earlier actions in the timeline"] } });
+    }
+    return this.get(current.incidentId);
   }
 
   private requireLive(id: string): Live {
     const l = this.live.get(id);
-    if (!l) throw new NotFoundException(`incident ${id} has no live simulation (the API restarted); open a new one`);
+    if (!l) throw new NotFoundException(`incident ${id} has no live simulation (the API restarted or was reset); open a new one`);
     return l;
   }
 
@@ -157,8 +210,10 @@ export class IncidentsService implements OnModuleDestroy {
     if (incident.status !== to && !canTransition(incident.status, to)) {
       throw new ConflictException(`illegal transition ${incident.status} → ${to}`);
     }
-    const next: Incident = { ...incident, ...patch, status: to, updatedAt: new Date().toISOString() };
-    await this.store.saveIncident(next);
+    // Always later than the version it replaces, so updatedAt identifies a version.
+    const updatedAt = new Date(Math.max(Date.now(), Date.parse(incident.updatedAt) + 1)).toISOString();
+    const next: Incident = { ...incident, ...patch, status: to, updatedAt };
+    await this.store.updateIncident(incident, next);
     if (incident.status !== to) {
       await this.bus.publish({ incidentId: incident.incidentId, type: "status.changed", message: `${incident.status} → ${to}`, data: { from: incident.status, to } });
     }
@@ -244,6 +299,11 @@ export class IncidentsService implements OnModuleDestroy {
       throw new ConflictException("proposal changed since it was shown (hash mismatch); reload and decide again");
     }
     const decision: ApprovalDecision = { ...body, proposalId };
+    if (decision.decision === "approve") {
+      // Checked before anything is recorded, so a stale or expired approval never shows as approved.
+      const problem = checkApproval(incident.proposal, decision, l.sim.snapshot().stateVersion, new Date());
+      if (problem) return this.voidApproval(incident, decision, problem, l);
+    }
     await this.store.audit({ at: new Date().toISOString(), actor: decision.decidedBy, action: `proposal.${decision.decision}`, target: proposalId, detail: decision.channel });
     await this.bus.publish({
       incidentId: id,
@@ -254,10 +314,8 @@ export class IncidentsService implements OnModuleDestroy {
 
     if (decision.decision === "reject") {
       l.excluded.push(incident.proposal.action);
-      const rejected = await this.setStatus(incident, "REJECTED", { decision });
-      if (rejected.attempts < MAX_ATTEMPTS) await this.startInvestigation(id);
-      else await this.setStatus(rejected, "INVESTIGATING").then((i) => this.setStatus(i, "ESCALATED", { abstention: { reason: "proposals rejected; handing over to the engineer", nextChecks: [] } }));
-      return this.get(id);
+      l.failures++;
+      return this.followUp(await this.setStatus(incident, "REJECTED", { decision }), l, "Proposals rejected; handing over to the engineer.");
     }
 
     l.busy = true;
@@ -270,28 +328,34 @@ export class IncidentsService implements OnModuleDestroy {
     } finally {
       l.busy = false; // released before any follow-up investigation starts
     }
-    {
-      if (result.voided) {
-        // Stale approval: the system changed after the proposal. Re-investigate on the new state.
-        current = await this.setStatus(current, "FAILED", { decision });
-        await this.startInvestigation(id);
-        return this.get(id);
-      }
-      current = await this.setStatus(current, "VERIFYING");
-      const learned = result.learned ? { documentId: result.learned.documentId, summary: result.learned.content } : undefined;
-      if (result.verification?.recovered) {
-        await this.setStatus(current, "RESOLVED", { verification: result.verification, learned });
-      } else {
-        l.excluded.push(incident.proposal.action);
-        current = await this.setStatus(current, "FAILED", { verification: result.verification, learned });
-        if (current.attempts < MAX_ATTEMPTS) await this.startInvestigation(id);
-        else
-          await this.setStatus(await this.setStatus(current, "INVESTIGATING"), "ESCALATED", {
-            abstention: { reason: `${MAX_ATTEMPTS} actions did not recover the system; escalating to the engineer`, nextChecks: ["Review the failed actions in the timeline"] },
-          });
-      }
+    if (result.voided) {
+      // The system changed in the moment between recording the approval and executing it.
+      await this.store.audit({ at: new Date().toISOString(), actor: decision.decidedBy, action: "proposal.void", target: proposalId, detail: result.voided });
+      return this.followUp(await this.setStatus(current, "FAILED", { decision }), l, "Approvals kept going stale; handing over to the engineer.");
     }
-    return this.get(id);
+    current = await this.setStatus(current, "VERIFYING");
+    const outcome = {
+      verification: result.verification,
+      learned: result.learned ? { documentId: result.learned.documentId, summary: result.learned.content } : undefined,
+    };
+    if (result.verification?.recovered) return this.setStatus(current, "RESOLVED", outcome);
+    l.excluded.push(incident.proposal.action);
+    if (!result.cleared) l.failures++; // clearing one of several faults is progress, not a failure
+    return this.followUp(await this.setStatus(current, "FAILED", outcome), l, "The agents' actions did not recover the system; escalating to the engineer.");
+  }
+
+  /** Nothing was executed and nothing is recorded as approved: say so, then look again. */
+  private async voidApproval(incident: Incident, decision: ApprovalDecision, problem: string, l: Live): Promise<Incident> {
+    await this.store.audit({ at: new Date().toISOString(), actor: decision.decidedBy, action: "proposal.void", target: decision.proposalId, detail: `${decision.channel}: ${problem}` });
+    await this.emit(incident.incidentId, incident.bandRoomId, {
+      type: "approval.voided",
+      agent: "resolution",
+      message: `${decision.decidedBy}'s approval of ${decision.proposalId} is void: ${problem}. Nothing was executed.`,
+      data: { decision, problem },
+      band: { from: "resolution", mention: ["engineer"] },
+    });
+    const i = await this.setStatus(incident, "INVESTIGATING", { proposal: undefined, decision: undefined });
+    return this.followUp(i, l, "Approvals kept going stale; handing over to the engineer.");
   }
 
   private async onBandMessage(incidentId: string, text: string, sender: string): Promise<void> {
@@ -300,7 +364,11 @@ export class IncidentsService implements OnModuleDestroy {
     const incident = await this.store.getIncident(incidentId);
     const p = incident?.proposal;
     if (!incident || incident.status !== "AWAITING_APPROVAL" || !p) return;
-    if (parsed.proposalId && parsed.proposalId.toUpperCase() !== p.proposalId.toUpperCase()) {
+    if (parsed.decision === "unclear") {
+      await this.warRoom.post(incident.bandRoomId, "resolution", `Nothing done. To decide, reply exactly "approve ${p.proposalId}" or "reject ${p.proposalId} <reason>".`, ["engineer"]);
+      return;
+    }
+    if (parsed.proposalId.toUpperCase() !== p.proposalId.toUpperCase()) {
       await this.warRoom.post(incident.bandRoomId, "resolution", `That decision names ${parsed.proposalId}, but the open proposal is ${p.proposalId}. Nothing done.`, ["engineer"]);
       return;
     }
@@ -325,6 +393,16 @@ export class IncidentsService implements OnModuleDestroy {
    */
   async recordManualFix(id: string, action: Act, by: string): Promise<Incident> {
     const l = this.requireLive(id);
+    if (l.deciding) throw new ConflictException("a decision for this incident is already being processed");
+    l.deciding = true;
+    try {
+      return await this.manualFixLocked(id, action, by, l);
+    } finally {
+      l.deciding = false;
+    }
+  }
+
+  private async manualFixLocked(id: string, action: Act, by: string, l: Live): Promise<Incident> {
     const incident = await this.get(id);
     if (incident.status !== "ESCALATED") throw new ConflictException(`incident is ${incident.status}; manual fixes are recorded after escalation`);
     const applied = l.sim.apply({ action: action.action, target: action.target as never, parameters: action.parameters ?? {} });
@@ -345,15 +423,17 @@ export class IncidentsService implements OnModuleDestroy {
       note: v.recovered ? "Recovered after the engineer's fix" : `${v.worst?.service ?? "a service"} still failing`,
     };
     await this.bus.publish({ incidentId: id, type: "verification.done", message: verification.note, data: { verification } });
-    if (!v.recovered) return this.store.saveIncident({ ...incident, verification, updatedAt: new Date().toISOString() }).then(() => this.get(id));
-    const fault = l.sim.scenario.trueCause;
+    // Remember the fix only for the fault it cleared, with the parameters that mattered: recovery alone
+    // does not prove this action caused it.
+    const fixed = clearedCause(applied.cleared, l.sim);
+    if (!fixed) return this.setStatus(incident, v.recovered ? "RESOLVED" : "ESCALATED", { verification });
     const learned = await this.memory.learn({
       incidentId: id,
       snapshot: l.sim.snapshot(),
-      service: fault.service,
-      symptoms: l.sim.scenario.faults.flatMap((f) => f.symptoms),
-      cause: { component: fault.service, condition: fault.condition },
-      action,
+      service: fixed.service,
+      symptoms: fixed.symptoms,
+      cause: { component: fixed.service, condition: fixed.condition },
+      action: applied.effective ?? action,
       recovered: true,
       by: "human",
       at: new Date().toISOString(),
@@ -365,16 +445,18 @@ export class IncidentsService implements OnModuleDestroy {
       data: { documentId: learned.documentId },
       band: { from: "resolution", mention: ["engineer", "commander"] },
     });
-    return this.setStatus(incident, "RESOLVED", { verification, learned: { documentId: learned.documentId, summary: learned.content } });
+    // Another fault may still be active: stay with the engineer until everything has recovered.
+    return this.setStatus(incident, v.recovered ? "RESOLVED" : "ESCALATED", { verification, learned: { documentId: learned.documentId, summary: learned.content } });
   }
 
   /** Judge-chosen fault: changes the live system, so any pending approval becomes stale. */
-  async injectFault(incidentId: string, faultId: string): Promise<{ stateVersion: number }> {
+  async injectFault(incidentId: string, faultId: string, by = "system"): Promise<{ stateVersion: number }> {
     const l = this.requireLive(incidentId);
     const fault = FAULT_CATALOG.find((f) => f.id === faultId);
     if (!fault) throw new BadRequestException(`unknown fault ${faultId}; options: ${FAULT_CATALOG.map((f) => f.id).join(", ")}`);
     l.sim.inject({ ...fault, id: `${fault.id}-${l.sim.now}` });
     const stateVersion = l.sim.snapshot().stateVersion;
+    await this.store.audit({ at: new Date().toISOString(), actor: by, action: "incident.inject_fault", target: incidentId, detail: faultId });
     await this.bus.publish({
       incidentId,
       type: "evidence.collected",
@@ -384,8 +466,13 @@ export class IncidentsService implements OnModuleDestroy {
     return { stateVersion };
   }
 
-  reset(): void {
+  /** Drop every live simulation and retire the incidents that needed one. Returns how many. */
+  async reset(by = "system"): Promise<number> {
+    const ids = [...this.live.keys()];
     for (const l of this.live.values()) l.stopWatch?.();
     this.live.clear();
+    await this.store.audit({ at: new Date().toISOString(), actor: by, action: "sim.reset", target: "simulator", detail: `${ids.length} live incident(s)` });
+    const incidents = await Promise.all(ids.map((id) => this.store.getIncident(id)));
+    return this.retire(incidents.filter((i): i is Incident => i !== undefined), "the simulator was reset");
   }
 }

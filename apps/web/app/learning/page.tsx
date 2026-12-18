@@ -76,7 +76,10 @@ export default function LearningPage() {
     <div className="space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold">Does it learn?</h1>
+          <h1 className="flex flex-wrap items-center gap-3 text-2xl font-semibold">
+            Does it learn?
+            <span className="rounded border border-amber-700 px-2 py-0.5 text-xs font-semibold text-amber-300">Simulator results, not production data</span>
+          </h1>
           <p className="mt-1 max-w-3xl text-sm text-zinc-400">
             The same 12 incidents over 12 weeks, run three ways. The architecture changes twice, a wrong postmortem and a poisoned note are planted, and later a
             tampered record and a pasted runbook with instructions in it.
@@ -98,7 +101,7 @@ export default function LearningPage() {
 
       {meta ? (
         <p className="text-xs text-zinc-500">
-          Showing recorded runs · diagnoser <span className="text-zinc-300">{meta.diagnoser}</span> · memory{" "}
+          Showing recorded runs · diagnoser <span className="text-zinc-300">{meta.diagnoser === "policy" ? "fixed rules (no AI model)" : meta.diagnoser}</span> · memory{" "}
           <span className="text-zinc-300">{chosen.find((c) => c.run!.memoryBackend !== "none")?.run!.memoryBackend ?? "-"}</span> · seed {meta.seed} · approvals automatic in these runs · a
           demonstration on a simulator, not a research result.
         </p>

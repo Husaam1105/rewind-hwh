@@ -65,3 +65,32 @@ export function sameAction(a: Act, b: Act): boolean {
   const keys = new Set([...Object.keys(pa), ...Object.keys(pb)]);
   return [...keys].every((k) => pa[k] === pb[k]);
 }
+
+/**
+ * A "supporting" memory may back an action only when live evidence agrees: the service it blames is
+ * degraded now. Trusted memories stand on their own. One rule for every diagnoser.
+ */
+export function agreesWithEvidence(c: Candidate, snapshot: SystemSnapshot): boolean {
+  if (c.assessment?.verdict !== "supporting") return true;
+  const blamed = c.memory.claimedCause?.component ?? c.memory.action?.target;
+  return snapshot.services.some((s) => s.name === blamed && s.health !== "healthy");
+}
+
+/**
+ * Actions not to propose: already tried here, or a verified failure in memory. Asymmetric trust: a
+ * memory needs trust to *drive* an action, but a verified failure that is only context (e.g. from an
+ * older architecture) may still *block* one. Avoiding a known-bad action is cheap; repeating it is
+ * not. Quarantined memories never count.
+ */
+export function knownBadActions(input: DiagnoseInput): Act[] {
+  const failures = input.candidates.filter(
+    (c) =>
+      c.memory.kind === "failure" &&
+      (c.usable || (input.gated && c.memory.provenance === "verified_outcome" && c.assessment?.verdict === "context_only")),
+  );
+  return [...input.excluded, ...failures.flatMap((c) => (c.memory.action ? [c.memory.action] : []))];
+}
+
+export function isKnownBad(a: Act, bad: Act[]): boolean {
+  return bad.some((v) => sameAction(v, a) || (a.action === "restart_service" && actionKey(v) === actionKey(a)));
+}

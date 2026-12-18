@@ -26,7 +26,17 @@ export function Nav() {
   const [h, setH] = useState<Health | null>(null);
   const [down, setDown] = useState(false);
   useEffect(() => {
-    get<Health>("/health").then(setH, () => setDown(true));
+    const check = () =>
+      get<Health>("/health").then(
+        (health) => {
+          setH(health);
+          setDown(false);
+        },
+        () => setDown(true),
+      );
+    void check();
+    const t = setInterval(() => void check(), 10_000);
+    return () => clearInterval(t);
   }, []);
   return (
     <nav className="sticky top-0 z-10 border-b border-zinc-800 bg-zinc-950/90 backdrop-blur">
@@ -47,8 +57,7 @@ export function Nav() {
           })}
         </ul>
         <div className="ml-auto flex flex-wrap gap-2">
-          {down && <span className="text-xs text-rose-300">API offline</span>}
-          {h && (
+          {h && !down && (
             <>
               <Chip label="memory" value={h.memory} live={h.memory === "hindsight"} />
               <Chip label="war room" value={h.warRoom === "band" ? "Band" : "local"} live={h.warRoom === "band"} />
@@ -59,6 +68,16 @@ export function Nav() {
           )}
         </div>
       </div>
+      {down && (
+        <p role="alert" className="border-t border-rose-900 bg-rose-950 px-6 py-2 text-center text-sm text-rose-200">
+          Can&apos;t reach the REWIND API. What you see may be out of date, and changes won&apos;t go through. Retrying every 10 seconds.
+        </p>
+      )}
+      {h?.auth === "off" && !down && (
+        <p className="border-t border-amber-900 bg-amber-950 px-6 py-1.5 text-center text-xs text-amber-200">
+          Local mode: no approver keys, so the API only accepts connections from this computer. Set APPROVER_KEYS before sharing a demo.
+        </p>
+      )}
     </nav>
   );
 }

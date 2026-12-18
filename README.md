@@ -18,7 +18,7 @@ Everything runs locally with **no keys**: each external service has a local stan
 | Memory | Done | in-process store with keyword recall | **Hindsight** (`MEMORY_BACKEND=hindsight`): retain / recall / reflect, one document per memory |
 | War room | Done | local timeline in the web app | **Band** room per incident: commander opens it, agents post, engineer approves with `approve <proposal-id>` |
 | Store: incidents, events, audit log, trust ledger | Done | in memory | Firestore (`FIREBASE_*`) |
-| API (`apps/api`, NestJS) | Done, 28 tests incl. full incident lifecycle and approver auth | open to anyone (dev warning) | **approver keys** (`APPROVER_KEYS`): every change needs a key; the audit log names its owner |
+| API (`apps/api`, NestJS) | Done, 53 tests incl. full incident lifecycle and approver auth | no key needed, but only this computer can connect | **approver keys** (`APPROVER_KEYS`): every change needs a key; the audit log names its owner |
 | Web (`apps/web`, Next.js) | Done: incidents, incident detail (live timeline, memory verdicts with gates and score, signals, approve/reject, judge fault injection, manual fix after escalation), Memory Explorer (add a note, quarantine/restore, reflect), learning chart + gate ablation, simulator | | |
 | Learning-sequence results | Recorded in `experiments/results/` with the policy diagnoser and in-memory recall | | re-run with `DIAGNOSER=llm MEMORY=hindsight` once keys are in |
 
@@ -29,7 +29,8 @@ Everything runs locally with **no keys**: each external service has a local stan
 ```bash
 pnpm install
 pnpm build:packages        # contracts, reliability, simulator -> dist/
-pnpm test                  # 47 tests
+pnpm test                  # 72 tests
+pnpm test:e2e              # browser test of the main flow (needs Chrome; uses no keys)
 pnpm dev:api               # http://localhost:4000/api/health  (seeds memory on boot)
 pnpm dev:web               # http://localhost:3000
 pnpm run ci                # independence check + build + typecheck + tests
@@ -39,6 +40,8 @@ pnpm sequence              # re-run the learning sequence, write experiments/res
 Copy `.env.example` to `.env` at the repo root and fill in keys when you have them. Every key is optional for local development.
 
 **Before any shared or public demo, set `APPROVER_KEYS`** (one key per person). Reads stay open; every `POST` then needs `Authorization: Bearer <key>`, and the web app asks for the key in the top bar (kept in that browser only). Who approved, fixed or changed a memory is taken from the key, never from the request. Approvals sent in Band are identified by the Band sender.
+
+**Deploying:** API on Railway, web on Vercel. See [docs/deploy.md](docs/deploy.md).
 
 ## The demo in one minute
 
@@ -92,7 +95,7 @@ Every `POST` needs an approver key when `APPROVER_KEYS` is set.
 | POST | `/api/incidents/:id/manual-fix` `{action, target, parameters}` | after escalation: record and verify the engineer's fix, then learn it |
 | POST | `/api/incidents/:id/faults/:faultId` | judge-injected fault (voids pending approvals) |
 | GET | `/api/memories?scenarioId=`, `/api/memories/:id`, `/api/memories/reflect?q=` | Memory Explorer |
-| POST | `/api/memories/notes`, `/api/memories/:id/quarantine`, `/:id/restore` | add a note; quarantine or restore (audited) |
+| POST | `/api/memories/notes`, `/api/memories/:id/quarantine`, `/:id/restore` | add a note; quarantine or restore (audited; 404 for an unknown id) |
 | GET/POST | `/api/sim/scenarios`, `/faults`, `/sequence`, `/scenarios/:id/preview`, `/scenarios/:id/start`, `/seed`, `/reset` | simulator |
 | POST/GET | `/api/experiments/sequence`, `/api/experiments`, `/api/experiments/:id`, `/jobs/:id` | run and read the learning sequence |
 

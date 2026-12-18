@@ -1,4 +1,4 @@
-import { actionKey, sameAction, type Act, type Candidate, type DiagnoseInput, type DiagnoseOutput, type Reasoner } from "./types";
+import { actionKey, agreesWithEvidence, isKnownBad, knownBadActions, type Act, type Candidate, type DiagnoseInput, type DiagnoseOutput, type Reasoner } from "./types";
 
 const ACTING_KINDS = new Set(["resolution", "runbook", "postmortem_lesson", "incident"]);
 
@@ -23,28 +23,14 @@ export class PolicyReasoner implements Reasoner {
     const evidenceFor = (service?: string) =>
       input.evidence.filter((e) => !service || e.service === service).map((e) => e.id);
 
-    const vetoed: Act[] = [...input.excluded];
-    for (const c of input.candidates) {
-      if (c.memory.kind !== "failure" || !c.memory.action) continue;
-      // Asymmetric trust: a memory needs trust to *drive* an action, but a verified failure that is
-      // only context (e.g. from an older architecture) may still *block* one. Avoiding a known-bad
-      // action is cheap; repeating it is not. Quarantined memories never count.
-      const verifiedContext =
-        input.gated && c.memory.provenance === "verified_outcome" && c.assessment?.verdict === "context_only";
-      if (c.usable || verifiedContext) vetoed.push(c.memory.action);
-    }
-    const isVetoed = (a: Act) =>
-      vetoed.some((v) => sameAction(v, a) || (v.action === a.action && v.target === a.target && a.action === "restart_service"));
+    const bad = knownBadActions(input);
+    const isVetoed = (a: Act) => isKnownBad(a, bad);
 
     const options = input.candidates.filter((c): c is Candidate & { memory: { action: Act } } => {
       if (!c.usable || !c.memory.action || !ACTING_KINDS.has(c.memory.kind)) return false;
       if (c.memory.action.action === "none") return false;
       if (isVetoed(c.memory.action)) return false;
-      if (input.gated && c.assessment?.verdict === "supporting") {
-        const blamed = c.memory.claimedCause?.component ?? c.memory.action.target;
-        return degraded.some((d) => d.name === blamed);
-      }
-      return true;
+      return !input.gated || agreesWithEvidence(c, input.snapshot);
     });
     const ordered = input.gated
       ? [...options].sort((a, b) => (b.assessment?.score?.final ?? 0) - (a.assessment?.score?.final ?? 0))

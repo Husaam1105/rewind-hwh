@@ -1,12 +1,11 @@
 import type { MemoryRecord } from "@rewind/contracts";
 import type { HindsightClient } from "@vectorize-io/hindsight-client";
-import { documentIds, fromRecallResults, INVALIDATED_TAG, REWIND_TAG, toRetainPayload } from "./hindsight.mapping";
-import { applyTrust } from "./in-memory.store";
+import { documentIds, fromRecallResults, INVALIDATED_TAG, QUARANTINED_TAG, recordFromMetadata, REWIND_TAG, toRetainPayload, withTrust } from "./hindsight.mapping";
 import type { MemoryPort } from "./memory.port";
 import type { TrustLedger } from "./trust-ledger";
 
 /** The slice of the Hindsight client REWIND uses; tests pass a fake with the same shape. */
-export type HindsightApi = Pick<HindsightClient, "createBank" | "retain" | "recall" | "reflect" | "updateDocument">;
+export type HindsightApi = Pick<HindsightClient, "createBank" | "retain" | "recall" | "reflect" | "updateDocument" | "listDocuments" | "getDocument">;
 
 export interface HindsightStoreOptions {
   bankId: string;
@@ -25,10 +24,13 @@ const RETAIN_MISSION =
   "Extract incident facts: affected service and version, architecture revision, symptoms, root cause, " +
   "action taken and whether it worked. Keep service names, versions and parameters exactly as written.";
 
+/** 100 documents a page: far more than a demo bank holds, and a stop if a cursor ever loops. */
+const MAX_LIST_PAGES = 50;
+
 export class HindsightMemoryStore implements MemoryPort {
   readonly backend = "hindsight";
   private bankReady: Promise<void> | null = null;
-  /** What this process retained, for the Memory Explorer (Hindsight's list API does not return our metadata). */
+  /** Records seen by this process. Only a cache: after a restart it is filled again from Hindsight. */
   private readonly catalog = new Map<string, MemoryRecord>();
 
   constructor(
@@ -91,26 +93,64 @@ export class HindsightMemoryStore implements MemoryPort {
 
   /**
    * The ledger is the source of truth (the status gate reads it through recall). The Hindsight tag
-   * is best-effort so the Memory Explorer can show it; the facts stay, for the audit trail.
+   * is best-effort and keeps the memory blocked if the ledger is lost; the facts stay, for the audit trail.
    */
   async invalidate(documentId: string, reason: string): Promise<void> {
     await this.ledger.invalidate(documentId, reason);
+    await this.tag(documentId, { addTags: [INVALIDATED_TAG] });
+  }
+
+  async setQuarantined(documentId: string, quarantined: boolean): Promise<void> {
+    await this.ledger.setQuarantined(documentId, quarantined);
+    await this.tag(documentId, quarantined ? { addTags: [QUARANTINED_TAG] } : { removeTags: [QUARANTINED_TAG] });
+  }
+
+  private async tag(documentId: string, change: { addTags?: string[]; removeTags?: string[] }): Promise<void> {
     try {
-      await this.client.updateDocument(this.opts.bankId, documentId, { addTags: [INVALIDATED_TAG] });
+      await this.client.updateDocument(this.opts.bankId, documentId, change);
     } catch (err) {
-      console.warn(`Hindsight tag for invalidated ${documentId} not set: ${(err as Error).message}`);
+      console.warn(`Hindsight status tag for ${documentId} not changed: ${(err as Error).message}`);
     }
   }
 
+  /** Every REWIND document in the bank, so the Memory Explorer is complete after a restart. */
   async list(): Promise<MemoryRecord[]> {
-    const docs = [...this.catalog.values()];
-    const trust = await this.ledger.get(docs.map((d) => d.documentId));
-    return docs.map((d) => applyTrust(d, trust.get(d.documentId)));
+    await this.ensureBank();
+    const tags = new Map<string, string[]>();
+    const found = new Map<string, MemoryRecord>();
+    let cursor: string | undefined;
+    for (let page = 0; page < MAX_LIST_PAGES; page++) {
+      const res = await this.client.listDocuments(this.opts.bankId, { tags: [REWIND_TAG], tagsMatch: "all_strict", limit: 100, ...(cursor ? { cursor } : {}) });
+      await Promise.all(
+        res.items.map(async (item) => {
+          tags.set(item.id, item.tags ?? []);
+          const inList = recordFromMetadata(item.id, item.document_metadata);
+          const record = "record" in inList ? inList.record : (this.catalog.get(item.id) ?? (await this.fetch(item.id))?.record);
+          if (record) found.set(item.id, record);
+        }),
+      );
+      cursor = res.next_cursor ?? undefined;
+      if (!cursor) break;
+    }
+    // Just-retained documents may not be listed yet.
+    for (const [id, r] of this.catalog) if (!found.has(id)) found.set(id, r);
+    for (const [id, r] of found) this.catalog.set(id, r);
+    const trust = await this.ledger.get([...found.keys()]);
+    return [...found].map(([id, r]) => withTrust(r, trust.get(id), tags.get(id) ?? []));
   }
 
   async get(documentId: string): Promise<MemoryRecord | undefined> {
-    const d = this.catalog.get(documentId);
-    if (!d) return undefined;
-    return applyTrust(d, (await this.ledger.get([documentId])).get(documentId));
+    await this.ensureBank();
+    const doc = await this.fetch(documentId);
+    const record = doc?.record ?? this.catalog.get(documentId);
+    if (!record) return undefined;
+    return withTrust(record, (await this.ledger.get([documentId])).get(documentId), doc?.tags ?? []);
+  }
+
+  private async fetch(documentId: string): Promise<{ record: MemoryRecord; tags: string[] } | undefined> {
+    const doc = await this.client.getDocument(this.opts.bankId, documentId);
+    if (!doc) return undefined;
+    const parsed = recordFromMetadata(documentId, doc.document_metadata);
+    return "record" in parsed ? { record: parsed.record, tags: doc.tags ?? [] } : undefined;
   }
 }

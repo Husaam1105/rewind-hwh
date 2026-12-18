@@ -85,6 +85,15 @@ async function main(): Promise<void> {
     const onlyRedis = redisOnly.length > 0 && redisOnly.every((r) => r.fingerprint.service === "redis");
     report("tag filter (service:redis)", onlyRedis ? "PASS" : "FAIL", redisOnly.map((r) => r.documentId).join(", ") || "none");
 
+    const restarted = new HindsightMemoryStore(client, new InMemoryTrustLedger(), { bankId });
+    const listed = await restarted.list();
+    report("memories are listed after a restart", listed.length === seeds.length ? "PASS" : "FAIL", `${listed.length}/${seeds.length}`);
+
+    await store.setQuarantined(rollback.documentId, true);
+    const held = await restarted.get(rollback.documentId);
+    report("quarantine survives a restart", held?.status === "quarantined" ? "PASS" : "FAIL", held?.status ?? "not found");
+    await store.setQuarantined(rollback.documentId, false);
+
     const canary = `CANARY${Date.now()}`;
     await store.retain({ ...rollback, content: `${rollback.content} ${canary}` });
     const afterReplace = await client.recall(bankId, `rollback checkout ${canary}`, { types: ["world", "experience"], maxTokens: 4096 });

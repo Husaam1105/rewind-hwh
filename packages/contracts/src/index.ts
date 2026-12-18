@@ -245,20 +245,23 @@ export const IncidentStatus = z.enum([
   "ESCALATED",
   "REJECTED",
   "FAILED",
+  "RETIRED", // its live simulation is gone (API restart or reset); read-only from here
 ]);
 export type IncidentStatus = z.infer<typeof IncidentStatus>;
 
 /** Legal state transitions (FAILED and REJECTED go back to INVESTIGATING). */
 export const INCIDENT_TRANSITIONS: Record<IncidentStatus, readonly IncidentStatus[]> = {
-  OPEN: ["INVESTIGATING", "ESCALATED"],
-  INVESTIGATING: ["AWAITING_APPROVAL", "ESCALATED"],
-  AWAITING_APPROVAL: ["EXECUTING", "REJECTED", "ESCALATED"],
-  EXECUTING: ["VERIFYING", "FAILED"],
-  VERIFYING: ["RESOLVED", "FAILED"],
+  OPEN: ["INVESTIGATING", "ESCALATED", "RETIRED"],
+  INVESTIGATING: ["AWAITING_APPROVAL", "ESCALATED", "RETIRED"],
+  // Back to INVESTIGATING when an approval is void (stale state or expired): nothing was executed.
+  AWAITING_APPROVAL: ["EXECUTING", "REJECTED", "INVESTIGATING", "ESCALATED", "RETIRED"],
+  EXECUTING: ["VERIFYING", "FAILED", "RETIRED"],
+  VERIFYING: ["RESOLVED", "FAILED", "RETIRED"],
   RESOLVED: [],
-  ESCALATED: ["RESOLVED"], // the engineer records the fix they applied; REWIND verifies it and learns
-  REJECTED: ["INVESTIGATING"],
-  FAILED: ["INVESTIGATING"],
+  ESCALATED: ["RESOLVED", "RETIRED"], // the engineer records the fix they applied; REWIND verifies it and learns
+  REJECTED: ["INVESTIGATING", "RETIRED"],
+  FAILED: ["INVESTIGATING", "RETIRED"],
+  RETIRED: [],
 };
 
 export function canTransition(from: IncidentStatus, to: IncidentStatus): boolean {
@@ -365,6 +368,7 @@ export const IncidentEventType = z.enum([
   "diagnosis.rejected",
   "proposal.created",
   "approval.recorded",
+  "approval.voided",
   "action.executed",
   "verification.done",
   "memory.retained",

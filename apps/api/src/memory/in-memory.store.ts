@@ -58,6 +58,10 @@ export class InMemoryMemoryStore implements MemoryPort {
     await this.ledger.invalidate(documentId, reason);
   }
 
+  async setQuarantined(documentId: string, quarantined: boolean): Promise<void> {
+    await this.ledger.setQuarantined(documentId, quarantined);
+  }
+
   async list(): Promise<MemoryRecord[]> {
     const docs = [...this.docs.values()];
     const trust = await this.ledger.get(docs.map((d) => d.documentId));

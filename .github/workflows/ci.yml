@@ -14,3 +14,4 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run ci
+      - run: pnpm test:e2e # uses the Chrome preinstalled on the runner

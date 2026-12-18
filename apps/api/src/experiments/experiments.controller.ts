@@ -1,6 +1,8 @@
-import { Body, Controller, Get, HttpCode, Param, Post } from "@nestjs/common";
+import { Body, Controller, Get, HttpCode, Inject, Param, Post } from "@nestjs/common";
 import { ArmName } from "@rewind/contracts";
 import { z } from "zod";
+import { ApproverName } from "../auth/approver.guard";
+import { STORE, type Store } from "../core/repositories";
 import { parseBody } from "../core/validation";
 import { ExperimentsService } from "./experiments.service";
 
@@ -16,12 +18,18 @@ const SequenceBody = z
 
 @Controller("experiments")
 export class ExperimentsController {
-  constructor(private readonly experiments: ExperimentsService) {}
+  constructor(
+    private readonly experiments: ExperimentsService,
+    @Inject(STORE) private readonly store: Store,
+  ) {}
 
   @Post("sequence")
   @HttpCode(202)
-  start(@Body() body: unknown) {
-    return this.experiments.start(parseBody(SequenceBody, body));
+  async start(@Body() body: unknown, @ApproverName() approver: string) {
+    const req = parseBody(SequenceBody, body);
+    const job = this.experiments.start(req);
+    await this.store.audit({ at: new Date().toISOString(), actor: approver, action: "experiments.sequence", target: job.jobId, detail: `${req.arms.join(",")} diagnoser=${req.diagnoser} memory=${req.memory}` });
+    return job;
   }
 
   @Get("jobs/:id")

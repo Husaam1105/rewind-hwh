@@ -13,7 +13,7 @@ Before going live: API and web running, `GET /api/health` checked, memory seeded
 5. **Approve** (web, or `approve <id>` in Band). Recovery is verified, and a new verified memory appears.
 
 ## 1:35 A judge breaks something (30 s)
-Start the same scenario, wait for the proposal, then press **redis-latency** under Signals. Approve the old proposal: it is void (state changed), and the agents look again on the new state.
+Start the same scenario, wait for the proposal, then press **redis-latency** under Signals. Approve the old proposal: the timeline marks it **voided** (state changed, nothing executed), and the agents look again. Approve the rollback, which clears the first fault, then the Redis restart, which clears the second. Each fix is remembered for the fault it cleared.
 
 ## 2:05 Learning from a failure (60 s)
 1. **Logins and checkout failing: Redis out of memory.** Only a generic restart is proposed (low confidence, no trusted memory). Approve it: it fails, REWIND records the failure, and on the second look it **abstains** rather than guessing: "the generic fix already failed".

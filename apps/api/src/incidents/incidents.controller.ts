@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Sse, type MessageEvent } from "@nestjs/common";
-import { concat, from, map, mergeMap, type Observable } from "rxjs";
+import { map, type Observable } from "rxjs";
 import { ActionName, ServiceName } from "@rewind/contracts";
 import { z } from "zod";
 import { ApproverName } from "../auth/approver.guard";
@@ -33,9 +33,9 @@ export class IncidentsController {
   ) {}
 
   @Post("incidents")
-  async open(@Body() body: unknown) {
+  async open(@Body() body: unknown, @ApproverName() approver: string) {
     const b = parseBody(OpenBody, body);
-    const incident = await this.incidents.open(b.scenarioId, b.seed);
+    const incident = await this.incidents.open(b.scenarioId, b.seed, approver);
     await this.incidents.startInvestigation(incident.incidentId);
     return incident;
   }
@@ -68,17 +68,14 @@ export class IncidentsController {
 
   @Post("incidents/:id/investigations")
   @HttpCode(202)
-  investigate(@Param("id") id: string) {
-    return this.incidents.startInvestigation(id);
+  investigate(@Param("id") id: string, @ApproverName() approver: string) {
+    return this.incidents.startInvestigation(id, approver);
   }
 
   /** Server-sent events: past events first, then live ones. */
   @Sse("incidents/:id/stream")
   stream(@Param("id") id: string): Observable<MessageEvent> {
-    return concat(
-      from(this.incidents.events(id)).pipe(mergeMap((events) => from(events))),
-      this.bus.stream(id),
-    ).pipe(map((e) => ({ data: e, id: String(e.seq), type: "incident-event" })));
+    return this.bus.replay(id).pipe(map((e) => ({ data: e, id: String(e.seq), type: "incident-event" })));
   }
 
   @Post("proposals/:id/decision")
@@ -96,7 +93,7 @@ export class IncidentsController {
   }
 
   @Post("incidents/:id/faults/:faultId")
-  inject(@Param("id") id: string, @Param("faultId") faultId: string) {
-    return this.incidents.injectFault(id, faultId);
+  inject(@Param("id") id: string, @Param("faultId") faultId: string, @ApproverName() approver: string) {
+    return this.incidents.injectFault(id, faultId, approver);
   }
 }

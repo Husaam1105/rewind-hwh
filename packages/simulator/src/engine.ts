@@ -5,6 +5,10 @@ import type { Fault, LogLine, MetricPoint, Scenario } from "./types";
 export interface ActionResult {
   applied: boolean;
   resolvedFaults: string[];
+  /** The faults this action cleared: the only basis for calling it a fix. */
+  cleared: Fault[];
+  /** The fix as the system needed it (without any extra parameters the caller sent). */
+  effective?: ProposedAction;
   note: string;
 }
 
@@ -99,24 +103,31 @@ export class Simulation {
     };
   }
 
-  /** Apply an allowlisted action. Only the scenario's real fix clears its fault. */
+  /** Apply an allowlisted action. Only a fault's real fix clears it. */
   apply(action: ProposedAction): ActionResult {
     this.stateVersion++;
     if (action.target && !this.scenario.topology.services.some((s) => s.name === action.target)) {
-      return { applied: false, resolvedFaults: [], note: `${action.target} does not exist in ${this.scenario.topology.architectureRevision}` };
+      return { applied: false, resolvedFaults: [], cleared: [], note: `${action.target} does not exist in ${this.scenario.topology.architectureRevision}` };
     }
-    if (action.action === "none") return { applied: false, resolvedFaults: [], note: "no action" };
-    const fix = this.scenario.fix;
-    const matches =
+    if (action.action === "none") return { applied: false, resolvedFaults: [], cleared: [], note: "no action" };
+    const matches = (fix: Scenario["fix"]) =>
       action.action === fix.action &&
       action.target === fix.target &&
       Object.entries(fix.parameters).every(([k, v]) => action.parameters?.[k] === v);
-    if (!matches) {
-      return { applied: true, resolvedFaults: [], note: `${action.action} on ${action.target ?? "-"} did not address the cause` };
+    const cleared = this.active.filter((f) =>
+      f.fix ? matches(f.fix) : f.service === this.scenario.trueCause.service && matches(this.scenario.fix),
+    );
+    if (cleared.length === 0) {
+      return { applied: true, resolvedFaults: [], cleared: [], note: `${action.action} on ${action.target ?? "-"} did not address the cause` };
     }
-    const resolved = this.active.filter((f) => f.service === this.scenario.trueCause.service).map((f) => f.id);
-    this.active = this.active.filter((f) => !resolved.includes(f.id));
-    return { applied: true, resolvedFaults: resolved, note: "fault cleared" };
+    this.active = this.active.filter((f) => !cleared.includes(f));
+    return {
+      applied: true,
+      resolvedFaults: cleared.map((f) => f.id),
+      cleared,
+      effective: { ...(cleared[0]!.fix ?? this.scenario.fix) },
+      note: this.active.length ? `fault cleared; ${this.active.length} other fault(s) still active` : "fault cleared",
+    };
   }
 
   /**

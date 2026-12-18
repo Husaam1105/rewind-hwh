@@ -2,8 +2,8 @@ import { Logger } from "@nestjs/common";
 import type { ExperimentRun, Incident, IncidentEvent } from "@rewind/contracts";
 import { cert, getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
-import type { TrustEntry, TrustLedger } from "../memory/trust-ledger";
-import type { Store } from "./repositories";
+import { toTrustEntry, type StoredTrust, type TrustEntry, type TrustLedger } from "../memory/trust-ledger";
+import { sameVersion, StaleIncidentError, type Store } from "./repositories";
 
 const log = new Logger("Firestore");
 
@@ -36,6 +36,14 @@ export class FirestoreStore implements Store {
 
   async saveIncident(i: Incident) {
     await this.db.collection("incidents").doc(i.incidentId).set(strip(i));
+  }
+  async updateIncident(from: Incident, next: Incident) {
+    const ref = this.db.collection("incidents").doc(from.incidentId);
+    await this.db.runTransaction(async (tx) => {
+      const stored = (await tx.get(ref)).data() as Incident | undefined;
+      if (!sameVersion(stored, from)) throw new StaleIncidentError(from.incidentId);
+      tx.set(ref, strip(next));
+    });
   }
   async getIncident(id: string) {
     const d = await this.db.collection("incidents").doc(id).get();
@@ -78,14 +86,15 @@ export class FirestoreTrustLedger implements TrustLedger {
     const out = new Map<string, TrustEntry>();
     if (ids.length === 0) return out;
     const snaps = await this.db.getAll(...ids.map((id) => this.ref(id)));
-    for (const s of snaps) {
-      const d = s.data() as Partial<TrustEntry> | undefined;
-      out.set(s.id, { successes: d?.successes ?? 0, failures: d?.failures ?? 0, invalidated: d?.invalidated ?? false, invalidationReason: d?.invalidationReason, quarantined: d?.quarantined ?? false });
-    }
+    for (const s of snaps) out.set(s.id, toTrustEntry(s.data() as StoredTrust | undefined));
     return out;
   }
   async init(id: string, c: { successes: number; failures: number }) {
-    await this.ref(id).set({ successes: c.successes, failures: c.failures }, { merge: true });
+    await this.db.runTransaction(async (tx) => {
+      const d = (await tx.get(this.ref(id))).data() as StoredTrust | undefined;
+      if (d?.successes !== undefined || d?.failures !== undefined) return; // keep earned history
+      tx.set(this.ref(id), { successes: c.successes, failures: c.failures }, { merge: true });
+    });
   }
   async recordOutcome(id: string, outcome: "success" | "failure") {
     await this.db.runTransaction(async (tx) => {

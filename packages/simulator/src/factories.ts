@@ -210,6 +210,7 @@ export const FAULT_CATALOG: Fault[] = [
     latencyMultiplier: 8,
     symptoms: ["cache_miss_spike", "latency_p99_up"],
     logTemplates: ["rid={rid} redis command latency 41ms (p99), slowlog len=128"],
+    fix: { action: "restart_service", target: "redis", parameters: {} },
   },
   {
     id: "judge-db-slow",
@@ -220,6 +221,7 @@ export const FAULT_CATALOG: Fault[] = [
     latencyMultiplier: 6,
     symptoms: ["db_pool_wait_high", "latency_p99_up"],
     logTemplates: ["rid={rid} duration: 2412.554 ms  statement: SELECT * FROM orders WHERE customer_id = $1"],
+    fix: { action: "restart_service", target: "database", parameters: {} },
   },
   {
     id: "judge-notification-crash",
@@ -230,5 +232,6 @@ export const FAULT_CATALOG: Fault[] = [
     latencyMultiplier: 1,
     symptoms: ["crash_loop_restarts", "notification_delays"],
     logTemplates: ["rid={rid} Back-off restarting failed container notification-service (exit code 137)"],
+    fix: { action: "restart_service", target: "notification-service", parameters: {} },
   },
 ];

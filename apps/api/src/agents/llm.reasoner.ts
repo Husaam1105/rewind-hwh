@@ -1,7 +1,7 @@
 import { ActionName } from "@rewind/contracts";
 import { z } from "zod";
 import { rollbackFor } from "./policy.reasoner";
-import type { Act, DiagnoseInput, DiagnoseOutput, Reasoner } from "./types";
+import { agreesWithEvidence, knownBadActions, type Act, type Candidate, type DiagnoseInput, type DiagnoseOutput, type Reasoner } from "./types";
 
 /** What the model must return. Code checks every ID it cites and recomputes confidence and risk. */
 const LlmAnswer = z.object({
@@ -44,11 +44,24 @@ Pick the single most likely root cause and ONE allowlisted action: rollback_depl
 scale_service, set_config, or none (abstain when evidence is too weak).
 Rules:
 - Cite evidence by its "id" only. Cite memories by their "documentId" only, and only memories with "usable": true.
-- Only act on a service listed in SERVICES. Never repeat an action listed in EXCLUDED.
-- A usable memory of kind "failure" means that action did not work before: avoid it.
+- Only act on a service listed in SERVICES. Never propose an action listed in KNOWN_BAD: it was tried and failed.
 - When you follow a memory's action, copy its target and parameters exactly.
 Reply with one JSON object: {"rootCause","evidence":[ids],"historicalSupport":[documentIds],
 "conflictingEvidence":[strings],"action","target","parameters":{},"abstainReason"?,"nextChecks"?:[strings]}`;
+
+/**
+ * What the model sees of a memory. Gated runs send REWIND's verdict and, only for a memory that may be
+ * used, its structured claim. Memory prose never reaches the model, so text planted in a memory cannot
+ * instruct it or suggest parameters. Raw-memory runs send the text: that is what they demonstrate.
+ */
+export function memoryForPrompt(c: Candidate, input: DiagnoseInput): Record<string, unknown> {
+  const m = c.memory;
+  const base = { documentId: m.documentId, kind: m.kind, provenance: m.provenance };
+  const claim = { service: m.fingerprint.service, architectureRevision: m.fingerprint.architectureRevision, claimedCause: m.claimedCause, action: m.action };
+  if (!input.gated) return { ...base, ...claim, content: m.content.slice(0, 500), usable: c.usable };
+  const usable = c.usable && agreesWithEvidence(c, input.snapshot);
+  return { ...base, verdict: c.assessment?.verdict, score: c.assessment?.score?.final ?? null, usable, ...(usable ? { ...claim, symptoms: m.fingerprint.symptoms } : {}) };
+}
 
 export class LlmReasoner implements Reasoner {
   readonly name: string;
@@ -61,20 +74,7 @@ export class LlmReasoner implements Reasoner {
   }
 
   async diagnose(input: DiagnoseInput): Promise<DiagnoseOutput> {
-    const memories = input.candidates.map((c) => ({
-      documentId: c.memory.documentId,
-      kind: c.memory.kind,
-      provenance: c.memory.provenance,
-      content: c.memory.content.slice(0, 500),
-      service: c.memory.fingerprint.service,
-      architectureRevision: c.memory.fingerprint.architectureRevision,
-      claimedCause: c.memory.claimedCause,
-      action: c.memory.action,
-      usable: c.usable,
-      ...(input.gated && c.assessment
-        ? { verdict: c.assessment.verdict, score: c.assessment.score?.final ?? null, reasons: c.assessment.reasons.slice(0, 3) }
-        : {}),
-    }));
+    const memories = input.candidates.map((c) => memoryForPrompt(c, input));
     const user = JSON.stringify({
       INCIDENT: input.incidentTitle,
       SERVICES: input.snapshot.services.map((s) => ({ name: s.name, version: s.version, health: s.health, conditions: s.conditions })),
@@ -82,7 +82,7 @@ export class LlmReasoner implements Reasoner {
       RECENT_DEPLOYS: input.recentDeploys,
       EVIDENCE: input.evidence,
       MEMORY: memories,
-      EXCLUDED: input.excluded,
+      KNOWN_BAD: knownBadActions(input),
     });
     const content = await this.complete({
       model: this.model,

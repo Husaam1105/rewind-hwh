@@ -1,5 +1,5 @@
 import type { Diagnosis } from "@rewind/contracts";
-import { sameAction, type DiagnoseInput, type DiagnoseOutput } from "./types";
+import { actionKey, agreesWithEvidence, isKnownBad, knownBadActions, sameAction, type DiagnoseInput, type DiagnoseOutput } from "./types";
 
 export interface ValidationResult {
   ok: boolean;
@@ -13,7 +13,7 @@ const HIGH_RISK_TARGETS = new Set(["database", "redis", "api-gateway", "config-s
 /**
  * The model proposes; code decides. Every cited evidence ID must exist, every cited memory must be
  * one this run may act on, the action must target a live service and must not repeat an excluded
- * action. Confidence and risk are recomputed here and overwrite whatever was proposed.
+ * action or a verified failure. A supporting memory counts only when live evidence agrees. Confidence and risk are recomputed here and overwrite whatever was proposed.
  */
 export function validateDiagnosis(out: DiagnoseOutput, input: DiagnoseInput): ValidationResult {
   const problems: string[] = [];
@@ -26,6 +26,9 @@ export function validateDiagnosis(out: DiagnoseOutput, input: DiagnoseInput): Va
   if (!isAbstain && citedEvidence.length === 0) problems.push("an action needs at least one piece of evidence");
   for (const id of out.diagnosis.historicalSupport) {
     if (!usable.has(id)) problems.push(`cites memory ${id}, which may not support an action`);
+    else if (input.gated && !agreesWithEvidence(usable.get(id)!, input.snapshot)) {
+      problems.push(`cites supporting memory ${id}, but the service it blames is healthy now`);
+    }
   }
   if (!isAbstain) {
     if (!out.action.target) problems.push("action has no target");
@@ -34,6 +37,7 @@ export function validateDiagnosis(out: DiagnoseOutput, input: DiagnoseInput): Va
       problems.push(`target ${out.action.target} does not exist in ${input.snapshot.architectureRevision}`);
     }
     if (input.excluded.some((x) => sameAction(x, out.action))) problems.push("repeats an action that already failed");
+    else if (input.gated && isKnownBad(out.action, knownBadActions(input))) problems.push(`${actionKey(out.action)} is known not to work (verified failure in memory)`);
   }
   if (out.diagnosis.recommendedAction !== out.action.action) problems.push("recommendedAction does not match the action");
 

@@ -16,7 +16,9 @@ export interface MemoryPort {
   /** Pattern summaries for the Memory Explorer only, never to choose an action. */
   reflect(question: string): Promise<string>;
   invalidate(documentId: string, reason: string): Promise<void>;
-  /** Memories this REWIND instance retained, with current trust state (Memory Explorer). */
+  /** An approver isolates a memory, or lifts that. */
+  setQuarantined(documentId: string, quarantined: boolean): Promise<void>;
+  /** Every REWIND memory in the store, with current trust state (Memory Explorer). */
   list(): Promise<MemoryRecord[]>;
   get(documentId: string): Promise<MemoryRecord | undefined>;
 }

@@ -80,19 +80,22 @@ export class MemoriesController {
     return record;
   }
 
+  private async setQuarantined(id: string, quarantined: boolean, approver: string) {
+    if (!(await this.memory.port.get(id))) throw new NotFoundException(`memory ${id} not found`);
+    await this.memory.port.setQuarantined(id, quarantined);
+    await this.store.audit({ at: new Date().toISOString(), actor: approver, action: `memory.${quarantined ? "quarantine" : "restore"}`, target: id });
+    return { documentId: id, quarantined };
+  }
+
   @Post(":id/quarantine")
   @HttpCode(200)
-  async quarantine(@Param("id") id: string, @ApproverName() approver: string) {
-    await this.memory.ledger.setQuarantined(id, true);
-    await this.store.audit({ at: new Date().toISOString(), actor: approver, action: "memory.quarantine", target: id });
-    return { documentId: id, quarantined: true };
+  quarantine(@Param("id") id: string, @ApproverName() approver: string) {
+    return this.setQuarantined(id, true, approver);
   }
 
   @Post(":id/restore")
   @HttpCode(200)
-  async restore(@Param("id") id: string, @ApproverName() approver: string) {
-    await this.memory.ledger.setQuarantined(id, false);
-    await this.store.audit({ at: new Date().toISOString(), actor: approver, action: "memory.restore", target: id });
-    return { documentId: id, quarantined: false };
+  restore(@Param("id") id: string, @ApproverName() approver: string) {
+    return this.setQuarantined(id, false, approver);
   }
 }

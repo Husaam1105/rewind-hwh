@@ -26,6 +26,8 @@ export interface Fault {
   symptoms: string[];
   /** Log lines emitted by the faulty service (templates; {rid} becomes a request id). */
   logTemplates: string[];
+  /** What clears this fault. Unset for a scenario's own faults, which its `fix` clears. */
+  fix?: { action: ActionName; target: ServiceName; parameters: Record<string, string | number | boolean> };
 }
 
 export interface Deployment {

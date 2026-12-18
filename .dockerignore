@@ -1,0 +1,12 @@
+# Secrets never enter the image: set them as Railway variables.
+**/.env
+**/.env.*
+**/agent_config.yaml
+.git
+.github
+.claude
+**/node_modules
+**/dist
+**/.next
+**/*.tsbuildinfo
+**/*.log

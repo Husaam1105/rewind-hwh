@@ -18,6 +18,7 @@ class FakeHindsight {
   docs = new Map<string, { content: string; metadata: Record<string, string>; tags: string[] }>();
   calls: { method: string; args: unknown[] }[] = [];
   extra: RecallResult[] = [];
+  listWithMetadata = true;
 
   api(): HindsightApi {
     const self = this;
@@ -51,10 +52,20 @@ class FakeHindsight {
         self.calls.push({ method: "reflect", args: [query] });
         return { text: `summary of ${self.docs.size} incidents` } as never;
       },
-      async updateDocument(_bank: string, id: string, options: { addTags?: string[] }) {
+      // Real lists may or may not carry the metadata, so the fake can do both.
+      async listDocuments(_bank: string, options?: { cursor?: string }) {
+        const all = [...self.docs].map(([id, d]) => ({ id, tags: d.tags, document_metadata: self.listWithMetadata ? d.metadata : null }));
+        const from = Number(options?.cursor ?? 0);
+        return { items: all.slice(from, from + 2), total: all.length, limit: 2, offset: from, next_cursor: from + 2 < all.length ? String(from + 2) : null } as never;
+      },
+      async getDocument(_bank: string, id: string) {
+        const d = self.docs.get(id);
+        return (d ? { id, tags: d.tags, document_metadata: d.metadata } : null) as never;
+      },
+      async updateDocument(_bank: string, id: string, options: { addTags?: string[]; removeTags?: string[] }) {
         self.calls.push({ method: "updateDocument", args: [id, options] });
         const d = self.docs.get(id);
-        if (d) d.tags = [...d.tags, ...(options.addTags ?? [])];
+        if (d) d.tags = [...d.tags.filter((t) => !options.removeTags?.includes(t)), ...(options.addTags ?? [])];
         return {} as never;
       },
     } as unknown as HindsightApi;
@@ -165,6 +176,25 @@ describe("HindsightMemoryStore", () => {
     await s2.invalidate(rollback.documentId, "test");
     const [r] = await s2.recall("checkout deploy");
     expect(r?.status).toBe("invalidated");
+  });
+
+  it.each([true, false])("lists every memory after a restart (list carries metadata: %s)", async (withMetadata) => {
+    fake.listWithMetadata = withMetadata;
+    for (const s of seeds) await store.retain(s);
+    const restarted = new HindsightMemoryStore(fake.api(), ledger, { bankId: BANK });
+    expect((await restarted.list()).map((r) => r.documentId).sort()).toEqual(seeds.map((s) => s.documentId).sort());
+    expect((await restarted.get(rollback.documentId))?.storedHash).toBe(rollback.storedHash);
+    expect(await restarted.get("no-such-memory")).toBeUndefined();
+  });
+
+  it("a quarantine survives a restart that lost the ledger, and restore lifts it", async () => {
+    await store.retain(rollback);
+    await store.setQuarantined(rollback.documentId, true);
+    const restarted = new HindsightMemoryStore(fake.api(), new InMemoryTrustLedger(), { bankId: BANK });
+    expect((await restarted.recall("checkout deploy"))[0]?.status).toBe("quarantined");
+    expect((await restarted.get(rollback.documentId))?.status).toBe("quarantined");
+    await restarted.setQuarantined(rollback.documentId, false);
+    expect((await restarted.recall("checkout deploy"))[0]?.status).toBe("active");
   });
 
   it("reflect returns Hindsight's text", async () => {

@@ -15,6 +15,15 @@ const AGENT_STYLE: Record<string, string> = {
 
 const ACTIONS = ["rollback_deployment", "restart_service", "scale_service", "set_config"];
 
+/** A short label for the outcomes that are easy to misread in the timeline. */
+function outcomeTag(e: IncidentEvent): { text: string; style: string } | null {
+  const d = (e.data ?? {}) as { problem?: string; manual?: boolean; verification?: { recovered?: boolean } };
+  if (e.type === "approval.voided") return { text: d.problem?.includes("expired") ? "expired" : "voided", style: "border-amber-700 text-amber-300" };
+  if (e.type === "action.executed" && d.manual) return { text: "manual fix", style: "border-sky-700 text-sky-300" };
+  if (e.type === "verification.done" && d.verification?.recovered === false) return { text: "not recovered", style: "border-rose-700 text-rose-300" };
+  return null;
+}
+
 export default function IncidentPage() {
   const { id } = useParams<{ id: string }>();
   const [incident, setIncident] = useState<Incident | null>(null);
@@ -22,6 +31,7 @@ export default function IncidentPage() {
   const [signals, setSignals] = useState<Signals | null>(null);
   const [faults, setFaults] = useState<FaultInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [connected, setConnected] = useState(true);
   const [busy, setBusy] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
@@ -37,15 +47,16 @@ export default function IncidentPage() {
     reload();
     get<FaultInfo[]>("/sim/faults").then(setFaults, () => undefined);
     const es = new EventSource(`${API}/api/incidents/${id}/stream`);
-    const seen = new Set<number>();
+    const seen = new Set<string>();
     es.addEventListener("incident-event", (m) => {
       const e = JSON.parse((m as MessageEvent<string>).data) as IncidentEvent;
-      if (seen.has(e.seq)) return;
-      seen.add(e.seq);
+      if (seen.has(e.eventId)) return;
+      seen.add(e.eventId);
       setEvents((prev) => [...prev, e].sort((a, b) => a.seq - b.seq));
       reload();
     });
-    es.onerror = () => undefined; // EventSource reconnects by itself; replayed events are de-duplicated by seq
+    es.onopen = () => setConnected(true);
+    es.onerror = () => setConnected(false); // EventSource reconnects by itself; replayed events are de-duplicated by id
     return () => es.close();
   }, [id, reload]);
 
@@ -116,17 +127,21 @@ export default function IncidentPage() {
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
         {/* Left: what the agents said, in order */}
-        <Card title="War room timeline" right={<span className="text-[11px] text-zinc-500">{events.length} events · live</span>} className="lg:sticky lg:top-16 lg:self-start">
+        <Card title="War room timeline" right={<span className="text-[11px] text-zinc-500">{events.length} events · {connected ? "live" : <span className="text-amber-300">reconnecting…</span>}</span>} className="lg:sticky lg:top-16 lg:self-start">
           <ol className="max-h-[70vh] space-y-2.5 overflow-y-auto pr-1 text-sm">
-            {events.map((e) => (
-              <li key={e.seq} className="grid grid-cols-[4.5rem_1fr] gap-2">
+            {events.map((e) => {
+              const tag = outcomeTag(e);
+              return (
+              <li key={e.eventId} className="grid grid-cols-[4.5rem_1fr] gap-2">
                 <span className="pt-0.5 font-mono text-[11px] text-zinc-600">{timeOf(e.at)}</span>
                 <div>
                   <span className={`text-[11px] font-semibold uppercase tracking-wide ${AGENT_STYLE[e.agent ?? ""] ?? "text-zinc-500"}`}>{e.agent ?? e.type.split(".")[0]}</span>
+                  {tag && <span className={`ml-2 rounded border px-1 text-[10px] font-semibold uppercase ${tag.style}`}>{tag.text}</span>}
                   <p className={`whitespace-pre-wrap leading-snug ${e.type === "error" ? "text-rose-300" : e.type === "status.changed" ? "text-zinc-500" : "text-zinc-200"}`}>{e.message}</p>
                 </div>
               </li>
-            ))}
+              );
+            })}
             <div ref={timelineEnd} />
           </ol>
         </Card>
@@ -177,6 +192,12 @@ export default function IncidentPage() {
                   New verified memory <Mono>{incident.learned.documentId}</Mono>: {incident.learned.summary}
                 </p>
               )}
+            </Card>
+          )}
+
+          {incident.status === "RETIRED" && (
+            <Card title="Retired">
+              <p className="text-sm text-zinc-300">{incident.abstention?.reason} The record stays readable, but it can no longer be approved or fixed.</p>
             </Card>
           )}
 
@@ -274,7 +295,7 @@ export default function IncidentPage() {
 
           <Card title="Signals" right={signals?.snapshot && <span className="font-mono text-[11px] text-zinc-500">{signals.snapshot.architectureRevision} · state v{signals.snapshot.stateVersion} · minute {signals.minute}</span>}>
             {services.length === 0 ? (
-              <p className="text-sm text-zinc-500">No live simulation for this incident (the API restarted).</p>
+              <p className="text-sm text-zinc-500">No live simulation for this incident (the API restarted or was reset).</p>
             ) : (
               <>
                 <table className="w-full text-xs">
